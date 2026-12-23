@@ -32,7 +32,7 @@ async def main(path, n_match):
         if i < n_match:
             ids = {}; area = None
             for l in x["messages"][0]["content"].splitlines():
-                if l.startswith("## Obszar: "): area = l[11:]; continue
+                if l.startswith("## "): area = l.split(": ", 1)[1]; continue
                 m = re.match(r"^(\w+\.\w+) '(.*)' = ([^;]*)", l)
                 if m:
                     eid, nm, st = m.groups(); en = ents.async_get_or_create(eid.split(".")[0], "t", eid, suggested_object_id=eid.split(".")[1], original_name=nm)

@@ -10,6 +10,13 @@ datasets:
   roles_to_train: []
   message_field_training: train_on_turn
   generation_tags: true                         # >> loss on calls, answers and the token that ends each of them
+# >> uncomment to mix in English. 6000 rows is 20%; generate_english.py --train N changes the share
+# - path: /workspace/data/datasets/en_train.jsonl
+#   ds_type: json
+#   type: chat_template
+#   roles_to_train: []
+#   message_field_training: train_on_turn
+#   generation_tags: true
 test_datasets:                                  # >> watch eval_loss, 300 examples from new houses
 - path: /workspace/data/datasets/pl_val.jsonl
   ds_type: json

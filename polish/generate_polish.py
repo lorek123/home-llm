@@ -150,6 +150,8 @@ def set_state(e):
 
 class House:
     def __init__(s):
+        s.build(); s.finish()
+    def build(s):
         while True:
             areas = R.sample(AREAS, R.randint(2, 8)); names = {a[0] for a in areas}
             if not any(len(c & names) > 1 for c in CONFLICTS): break
@@ -192,6 +194,8 @@ class House:
             for w in R.sample(SCENES, R.randint(1, 3)):
                 e = Ent("scene", N("scena " + w, "sceny " + w, "scenę " + w, "scenie " + w, "f")); e.word = w
                 e.name = R.choice([cap(w), "Scena " + w, "Scena " + cap(w)] + (["Tryb " + w] if w in ("film", "relaks", "impreza") else [])); s.ents.append(e)
+    def finish(s):
+        """Names, states, entity ids and the prompt rows. Shared by all languages."""
         used = {}
         for e in s.ents:
             e.only_mod = sum(o.mod == e.mod and o.area is e.area for o in s.ents) == 1
@@ -573,6 +577,7 @@ def conversation(h):
 
 ERRORS = [("HomeAssistantError", "Failed to perform the action {t}: device did not respond"), ("TimeoutError", ""), ("MatchFailedError", "<MatchFailedError result=MatchTargetsResult(is_match=False)>"),
           ("HomeAssistantError", "Entity is not available"), ("ServiceValidationError", "The device is offline")]
+FAILED = ["Nie udało się wykonać tego polecenia.", "Coś poszło nie tak, polecenie nie zostało wykonane.", "Nie udało się. Spróbuj ponownie za chwilę."]
 def fg(v):
     """FunctionGemma's own value syntax, identical to format_argument in the chat template."""
     if isinstance(v, str): return f"<escape>{v}<escape>"
@@ -609,7 +614,7 @@ def example():
                 f = R.choices(*zip(*ACTIONS))[0]; kind = f.__name__[2:]; t = f(h)
                 if R.random() < .1: t = (front(t[0], h),) + t[1:]
                 if t[1] and R.random() < .06:
-                    fail = R.choice(ERRORS); kind = "error"; t = (t[0], t[1], R.choice(["Nie udało się wykonać tego polecenia.", "Coś poszło nie tak, polecenie nie zostało wykonane.", "Nie udało się. Spróbuj ponownie za chwilę."]))
+                    fail = R.choice(ERRORS); kind = "error"; t = (t[0], t[1], R.choice(FAILED))
                 turns = [t]
         except Skip: continue
         if Pool.mode == "unseen" and not Pool.used_unseen: continue
@@ -623,18 +628,18 @@ def example():
         msgs.append({"role": "assistant", "content": ans, "train_on_turn": True})
     return {"messages": msgs, "tools": json.dumps(tools, ensure_ascii=False)}, {"kind": kind, "expected": sorted({e.eid for t in turns for c in t[1] for e in c[2]})}
 
-def main():
-    p = argparse.ArgumentParser(); p.add_argument("--train", type=int, default=24000); p.add_argument("--test", type=int, default=1000); p.add_argument("--seed", type=int, default=42); p.add_argument("--out", default="out")
+def main(prefix="pl", train=24000, test=1000):
+    p = argparse.ArgumentParser(); p.add_argument("--train", type=int, default=train); p.add_argument("--test", type=int, default=test); p.add_argument("--seed", type=int, default=42); p.add_argument("--out", default="out")
     a = p.parse_args(); os.makedirs(a.out, exist_ok=True); seen = set()
     for name, n, mode, seed in (("train", a.train, "train", a.seed), ("val", 300, "train", a.seed + 4), ("test_seen", a.test, "train", a.seed + 1), ("test_unseen", a.test, "unseen", a.seed + 2), ("test_newwords", a.test, "train", a.seed + 3)):
         R.seed(seed); Pool.mode = mode; k = 0
         if name == "test_newwords":      # rooms and devices that never occur in training; must stay last
             for key, v in NEW.items(): globals()[key] = v
-        with open(f"{a.out}/pl_{name}.jsonl", "w", encoding="utf8") as f, open(f"{a.out}/pl_{name}.meta.jsonl", "w", encoding="utf8") as m:
+        with open(f"{a.out}/{prefix}_{name}.jsonl", "w", encoding="utf8") as f, open(f"{a.out}/{prefix}_{name}.meta.jsonl", "w", encoding="utf8") as m:
             while k < n:
                 ex, meta = example(); key = hashlib.md5("|".join(x["content"] for x in ex["messages"] if x["role"] in ("system", "user")).encode()).digest()
                 if key in seen: continue
                 seen.add(key); k += 1
                 f.write(json.dumps(ex, ensure_ascii=False) + "\n"); m.write(json.dumps(meta, ensure_ascii=False) + "\n")
-        print(f"pl_{name}.jsonl: {n}")
+        print(f"{prefix}_{name}.jsonl: {n}")
 if __name__ == "__main__": main()

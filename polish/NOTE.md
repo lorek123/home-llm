@@ -12,10 +12,11 @@ cd polish
 pip install jinja2
 python3 generate_polish.py
 python3 make_hand_eval.py
+python3 generate_english.py
 sha256sum -c SHA256SUMS
 ```
 
-It takes about a minute. `README.md` has the training steps. Everything I added is in this folder; the only other change on the branch is the fix in `data/generate_data.py`.
+It takes one to two minutes. `README.md` has the training steps. Everything I added is in this folder; the only other change on the branch is the fix in `data/generate_data.py`.
 
 ## What it should learn
 The input is a list of the home's devices, the tool declarations and a Polish command. The output is one or more tool calls, then a short confirmation. For example, "zgaś lampkę nocną w sypialni" becomes `intent__HassTurnOff{name:"Lampka Hue - Sypialnia"}`. The hard part is mapping inflected speech to the exact device name.
@@ -29,11 +30,11 @@ The input is a list of the home's devices, the tool declarations and a Polish co
 - **Starting point:** `google/functiongemma-270m-it` (current config) or acon96's fine-tune? His generator uses older tool names, without the prefix Home Assistant uses now.
 - **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 are upstream's values, not tuned. That is 1,500 steps over about 100M tokens. Only around 40 of 4,200 tokens per row carry loss.
 - **Data variety:** everything comes from templates that I wrote. I'd consider adding LLM paraphrases, checked with `validate_in_ha.py`, or real commands from Artur's home.
-- **English share:** Artur is fine with mixing in some English (see below). How much would you add, if any?
+- **English share:** Artur is fine with mixing in some English (see below). How much would you add? The files are ready (see below).
 - **1B fallback:** what `pl_hand` score would make you stop tuning 270M and switch, and which 1B base would you pick?
 
 ## Already decided by Artur
-- **English is fine in the training data.** The current set is still Polish only, so any English has to be added before training. home-llm's generator can produce it, with the brightness and color fix that is already on this branch. Its tool names, message format and tool results also need converting to match `pl_train.jsonl`.
+- **English is fine in the training data.** `out/en_train.jsonl` is ready, but the config leaves it out until you two agree on the share. 6,000 rows next to the 24,000 Polish ones is 20%. Change it with `python3 generate_english.py --train N`. It uses English device names; English commands for a home with Polish names aren't covered.
 - **1B is the fallback** if 270M isn't good enough. Try 270M first. `acon96/tinyhome-polish-experimental` is an existing 1B Polish model, so it's worth scoring as a second baseline. The commands, tool schemas and expected calls carry over to another model. The chat template, the config and the `raw` field in tool messages are specific to FunctionGemma and would need replacing.
 
 ## What I verified
@@ -42,6 +43,7 @@ The input is a list of the home's devices, the tool declarations and a Polish co
 | Tool arguments against Home Assistant 2026.12.3's schemas | 0 failures in 26,928 calls (train and generated tests) |
 | Calls hit the intended devices, using Home Assistant's matcher | 0 wrong in 4,731 examples |
 | Training text equals the inference template's output | 3,000 of 3,000 sampled rows |
+| English set: arguments and devices | 0 failures in 7,456 calls, 0 wrong in 2,609 examples |
 | Loss covers every call, its stop token and every answer | yes, in the same 3,000 rows |
 | Length | mean 4,194 tokens, longest sampled 5,741, limit 8,192 |
 | Config | accepted by Axolotl 0.22.1.dev0's schema |
@@ -66,6 +68,8 @@ Score the published model first, for a baseline. Then compare:
 | `pl_test_unseen` | phrasing kept out of training |
 | `pl_test_newwords` | rooms and devices never seen in training. Best sign that it copies names instead of memorising |
 | `pl_hand` | 70 commands written by hand. Closest to real use, but still written by me |
+| `pl_home` | Artur's real home, if he has made it. It isn't in git, so ask him. This one matters most |
+| `en_test_*` | the same three tests in English |
 
 Besides accuracy, watch the "acted when it should not" line. The model can unlock doors and open the garage.
 
