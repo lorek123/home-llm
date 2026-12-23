@@ -77,11 +77,12 @@ def generate_static_example(action: PileOfSpecificActionType, persona: str, lang
     response_starting = response_starting.replace("<device_name>", target_device)
     answer_list = replace_answer(answer_list, "<device_name>", target_device)
 
-    if "climate" in service_action:
+    if "climate" in service_name:
         if "<hvac_mode>" in question:
             hvac_mode = generate_random_parameter("hvac_mode", piles)
             question = question.replace("<hvac_mode>", hvac_mode)
             answer_list = replace_answer(answer_list, "<hvac_mode>", hvac_mode)
+            response_starting = response_starting.replace("<hvac_mode>", hvac_mode)
             # Add hvac_mode as temperature parameter for climate tool
             tool_args["hvac_mode"] = hvac_mode
 
@@ -89,53 +90,63 @@ def generate_static_example(action: PileOfSpecificActionType, persona: str, lang
             fan_mode = generate_random_parameter("fan_mode", piles)
             question = question.replace("<fan_mode>", fan_mode)
             answer_list = replace_answer(answer_list, "<fan_mode>", fan_mode)
+            response_starting = response_starting.replace("<fan_mode>", fan_mode)
             tool_args["fan_mode"] = fan_mode
 
         if "<temp_f>" in question:
             temp_f = generate_random_parameter("temp_f", piles)
             question = question.replace("<temp_f>", str(temp_f))
             answer_list = replace_answer(answer_list, "<temp_f>", str(temp_f))
+            response_starting = response_starting.replace("<temp_f>", str(temp_f))
             tool_args["temperature"] = temp_f
 
         if "<temp_c>" in question:
             temp_c = generate_random_parameter("temp_c", piles)
             question = question.replace("<temp_c>", str(temp_c))
             answer_list = replace_answer(answer_list, "<temp_c>", str(temp_c))
+            response_starting = response_starting.replace("<temp_c>", str(temp_c))
             tool_args["temperature"] = temp_c
 
         if "<humidity>" in question:
             humidity = generate_random_parameter("humidity", piles)
             question = question.replace("<humidity>", str(humidity))
             answer_list = replace_answer(answer_list, "<humidity>", str(humidity))
+            response_starting = response_starting.replace("<humidity>", str(humidity))
             tool_args["humidity"] = humidity
 
-    if "light" in service_action:
+    if "light" in service_name:
         if "<brightness>" in question:
             brightness = generate_random_parameter("brightness", piles)
             question = question.replace("<brightness>", str(brightness))
             answer_list = replace_answer(answer_list, "<brightness>", str(brightness))
+            response_starting = response_starting.replace("<brightness>", str(brightness))
             tool_args["brightness"] = brightness
+            tool_name = TOOL_LIGHT_SET
 
         if "<color>" in question:
             random_rgb = generate_random_parameter("rgb_color", piles)
             random_rgb_name = closest_color(random_rgb)
             question = question.replace("<color>", str(random_rgb_name))
             answer_list = replace_answer(answer_list, "<color>", str(random_rgb_name))
+            response_starting = response_starting.replace("<color>", str(random_rgb_name))
             tool_args["color"] = random_rgb_name
+            tool_name = TOOL_LIGHT_SET
 
-    if "timer" in service_action:
+    if "timer" in service_name:
         if "<duration>" in question:
             duration = generate_random_parameter("duration", piles)
             duration_name = piles.pile_of_durations[duration]
             question = question.replace("<duration>", duration_name)
             answer_list = replace_answer(answer_list, "<duration>", duration_name)
+            response_starting = response_starting.replace("<duration>", duration_name)
             tool_args["duration"] = str(duration)
 
-    if "todo" in service_action:
+    if "todo" in service_name:
         if "<todo>" in question:
             todo = generate_random_parameter("todo", piles)
             question = question.replace("<todo>", todo)
             answer_list = replace_answer(answer_list, "<todo>", todo)
+            response_starting = response_starting.replace("<todo>", todo)
             tool_args["item"] = todo
 
     if use_service_names:
@@ -266,6 +277,9 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
     for device_dict, service in zip(chosen_devices, service_names):
         service_action = service.split(".")[1]
         tool_name = SERVICE_TO_TOOL_MAP[service_action]
+        if service == "light.turn_on" and ("<brightness>" in question or "<color>" in question):
+            # HassTurnOn has no brightness/color arguments
+            tool_name = TOOL_LIGHT_SET
         tool_call: ToolCall = {
             "tool_name": tool_name,
             "service_name": service,
@@ -278,6 +292,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             hvac_mode = generate_random_parameter("hvac_mode", piles)
             question = question.replace("<hvac_mode>", hvac_mode)
             answer_list = replace_answer(answer_list, "<hvac_mode>", hvac_mode)
+            answer_starting = answer_starting.replace("<hvac_mode>", hvac_mode)
             # Add hvac_mode as temperature parameter for climate tool
             for call in tool_calls:
                 if call["tool_name"] == TOOL_CLIMATE_SET_TEMPERATURE:
@@ -287,6 +302,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             fan_mode = generate_random_parameter("fan_mode", piles)
             question = question.replace("<fan_mode>", fan_mode)
             answer_list = replace_answer(answer_list, "<fan_mode>", fan_mode)
+            answer_starting = answer_starting.replace("<fan_mode>", fan_mode)
             for call in tool_calls:
                 if call["tool_name"] == TOOL_CLIMATE_SET_TEMPERATURE:
                     call["tool_args"]["fan_mode"] = fan_mode
@@ -295,6 +311,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             temp_f = generate_random_parameter("temp_f", piles)
             question = question.replace("<temp_f>", str(temp_f))
             answer_list = replace_answer(answer_list, "<temp_f>", str(temp_f))
+            answer_starting = answer_starting.replace("<temp_f>", str(temp_f))
             for call in tool_calls:
                 if call["tool_name"] == TOOL_CLIMATE_SET_TEMPERATURE:
                     call["tool_args"]["temperature"] = temp_f
@@ -303,6 +320,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             temp_c = generate_random_parameter("temp_c", piles)
             question = question.replace("<temp_c>", str(temp_c))
             answer_list = replace_answer(answer_list, "<temp_c>", str(temp_c))
+            answer_starting = answer_starting.replace("<temp_c>", str(temp_c))
             for call in tool_calls:
                 if call["tool_name"] == TOOL_CLIMATE_SET_TEMPERATURE:
                     call["tool_args"]["temperature"] = temp_c
@@ -311,6 +329,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             humidity = generate_random_parameter("humidity", piles)
             question = question.replace("<humidity>", str(humidity))
             answer_list = replace_answer(answer_list, "<humidity>", str(humidity))
+            answer_starting = answer_starting.replace("<humidity>", str(humidity))
             for call in tool_calls:
                 if call["tool_name"] == TOOL_SET_HUMIDITY:
                     call["tool_args"]["humidity"] = humidity
@@ -320,6 +339,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             brightness = generate_random_parameter("brightness", piles)
             question = question.replace("<brightness>", str(brightness))
             answer_list = replace_answer(answer_list, "<brightness>", str(brightness))
+            answer_starting = answer_starting.replace("<brightness>", str(brightness))
             for call in tool_calls:
                 if call["tool_name"] == TOOL_LIGHT_SET:
                     call["tool_args"]["brightness"] = brightness
@@ -329,6 +349,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             random_rgb_name = closest_color(random_rgb)
             question = question.replace("<color>", str(random_rgb_name))
             answer_list = replace_answer(answer_list, "<color>", str(random_rgb_name))
+            answer_starting = answer_starting.replace("<color>", str(random_rgb_name))
             for call in tool_calls:
                 if call["tool_name"] == TOOL_LIGHT_SET:
                     call["tool_args"]["color"] = random_rgb_name
@@ -339,6 +360,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             duration_name = piles.pile_of_durations[duration]
             question = question.replace("<duration>", duration_name)
             answer_list = replace_answer(answer_list, "<duration>", duration_name)
+            answer_starting = answer_starting.replace("<duration>", duration_name)
             for call in tool_calls:
                 if call["tool_name"] == TOOL_START_TIMER:
                     call["tool_args"]["duration"] = str(duration)
@@ -348,6 +370,7 @@ def generate_templated_example(template: PileOfTemplatedActionType, persona: str
             todo = generate_random_parameter("todo", piles)
             question = question.replace("<todo>", todo)
             answer_list = replace_answer(answer_list, "<todo>", todo)
+            answer_starting = answer_starting.replace("<todo>", todo)
             for call in tool_calls:
                 if call["tool_name"] == TOOL_LIST_ADD_ITEM:
                     call["tool_args"]["item"] = todo
