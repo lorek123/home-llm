@@ -28,7 +28,7 @@ test_datasets:                                  # >> watch eval_loss, 300 exampl
 dataset_prepared_path: /workspace/data/datasets/prepared/
 output_dir: /workspace/data/training-runs/Home-FunctionGemma-270m-pl
 
-sequence_len: 8192                              # >> was 5130; see README for measured token counts
+sequence_len: 8192                              # >> was 5130; see NOTE.md for measured token counts
 sample_packing: false
 eval_sample_packing: false
 
