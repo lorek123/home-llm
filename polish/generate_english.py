@@ -42,22 +42,7 @@ g.NEW = dict(AREAS=[A(x) for x in ["Conservatory", "Sauna", "Greenhouse", "Music
              SWITCHES=[(N(x), None) for x in ["aquarium", "lawnmower", "toaster", "server", "incubator", "kiln"]], FANS=[N("extractor"), N("blower")], CLIMATES=[N("boiler"), N("fireplace"), N("heat pump")],
              MEDIA=[N("amplifier"), N("turntable"), N("monitor")], LOCKS=[N("safe"), N("padlock"), N("shed door")])
 g.PERSONA = "You are 'Al', a helpful AI Assistant that controls the devices in a house. Complete the following task as instructed with the information provided only."
-g.PROMPT = Environment().from_string("""{{ persona }}
-Devices:
-{%- for device in devices | selectattr('area_id', 'none') %}
-{{ device.entity_id }} '{{ device.name }}' = {{ device.state }}{{ ([""] + device.attributes) | join(";") }}
-{%- endfor %}
-{%- for area in devices | rejectattr('area_id', 'none') | groupby('area_name') %}
-## Area: {{ area.grouper }}
-{%- for device in area.list %}
-{{ device.entity_id }} '{{ device.name }}' = {{ device.state }};{{ device.attributes | join(";") }}
-{%- endfor %}
-{%- endfor %}
-{%- if room %}
-{{ room }}
-{%- endif %}
-{{ date }}
-User instruction:""")
+g.PROMPT = g.layout(devices="Devices", area="Area", states="State now (anything not listed is off or closed)", user_instruction="User instruction")
 g.SONGS = ["Bohemian Rhapsody", "Morning podcast", "Jazz FM", "Bluey", "The News", "Chopin: Nocturnes"]
 g.FAILED = ["That didn't work, nothing was changed.", "Something went wrong and the command wasn't carried out.", "That failed. Please try again in a moment."]
 

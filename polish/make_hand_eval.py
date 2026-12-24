@@ -96,7 +96,7 @@ def write(path, house, cases, todo=None):
     g.R.seed(1); rows = []
     for l in house.strip("\n").splitlines():
         a, eid, name, st = l.split("|"); s = st.split(";")
-        rows.append(dict(entity_id=eid, name=name, state=s[0], attributes=s[1:], area_id=g.slug(a) if a else None, area_name=a or None))
+        rows.append(dict(entity_id=eid, name=name, state=s[0], attributes=s[1:], area_id=g.slug(a) if a else None, area_name=a or None, is_alias=False))
     h = g.House.__new__(g.House); h.rows = rows; h.timers = False; h.now = g.dt.datetime(2026, 12, 22, 18, 5)
     h.ents = [type("E", (), {"domain": "todo", "name": todo})] if todo else []
     while True:

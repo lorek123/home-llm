@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Check generated calls against a real Home Assistant (pip install homeassistant + the conversation requirements).
 
-Every call: arguments must pass the tool's own schema. First N examples: the house is rebuilt from the prompt and
+Every call: arguments must pass the tool's own schema. First N examples: the house is rebuilt from the .meta file and
 Home Assistant's matcher must return exactly the intended entities.   python validate_in_ha.py out/pl_train.jsonl 1500
 """
-import asyncio, collections, json, re, sys, tempfile
+import asyncio, collections, json, sys, tempfile
 from homeassistant import core, loader, config_entries, bootstrap
 from homeassistant.setup import async_setup_component
 from homeassistant.helpers import llm, intent, area_registry as ar, entity_registry as er, device_registry as dr
@@ -30,19 +30,15 @@ async def main(path, n_match):
     for i, (line, ml) in enumerate(zip(open(path, encoding="utf8"), metas)):
         x = json.loads(line); tc = [t for m in x["messages"] for t in m.get("tool_calls") or []]; names = {t["function"]["name"] for t in json.loads(x["tools"])}
         if i < n_match:
-            ids = {}; area = None; alias = {}
-            for l in x["messages"][0]["content"].splitlines():
-                if l.startswith("## "): area = l.split(": ", 1)[1]; continue
-                m = re.match(r"^(\w+\.\w+) '(.*)' = ([^;]*)", l)
-                if m:
-                    eid, nm, st = m.groups()
-                    if eid in ids:          # further rows are aliases
-                        alias.setdefault(eid, [er.COMPUTED_NAME]).append(nm); ents.async_update_entity(eid, aliases=alias[eid]); continue
-                    en = ents.async_get_or_create(eid.split(".")[0], "t", eid, suggested_object_id=eid.split(".")[1], original_name=nm)
-                    assert en.entity_id == eid
-                    ents.async_update_entity(eid, aliases=[er.COMPUTED_NAME], original_name=nm, name=None)   # HA restores removed entities
-                    if area: ents.async_update_entity(eid, area_id=areas.async_get_or_create(area).id)
-                    hass.states.async_set(eid, st, {"friendly_name": nm}); ids[eid] = 1
+            ids = {}; alias = {}
+            for eid, nm, area, st in json.loads(ml)["devices"]:
+                if eid in ids:          # further rows are aliases
+                    alias.setdefault(eid, [er.COMPUTED_NAME]).append(nm); ents.async_update_entity(eid, aliases=alias[eid]); continue
+                en = ents.async_get_or_create(eid.split(".")[0], "t", eid, suggested_object_id=eid.split(".")[1], original_name=nm)
+                assert en.entity_id == eid
+                ents.async_update_entity(eid, aliases=[er.COMPUTED_NAME], original_name=nm, name=None)   # HA restores removed entities
+                if area: ents.async_update_entity(eid, area_id=areas.async_get_or_create(area).id)
+                hass.states.async_set(eid, st, {"friendly_name": nm}); ids[eid] = 1
         got = set()
         for t in tc:
             f = t["function"]; a = json.loads(f["arguments"]); calls += 1; short = f["name"].split("__")[-1]

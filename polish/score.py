@@ -11,11 +11,13 @@ STOP = ["<start_function_response>", "<end_of_turn>"]     # llama.cpp may not tr
 DOMAIN = {"HassLightSet": "light", "HassClimateSetTemperature": "climate", "HassFanSetSpeed": "fan", "HassSetPosition": "cover", "HassStopMoving": "cover",
           "HassVacuumStart": "vacuum", "HassVacuumReturnToBase": "vacuum", "HassVacuumCleanArea": "vacuum"}
 def house(prompt):
-    """[(entity_id, name, area)] from the system prompt. An alias is another row with the same entity_id."""
-    out, area = [], None
+    """(device, name, area) for every name in the prompt. A device is written as domain.main name|area."""
+    area = None; out = []
     for l in prompt.splitlines():
         if l.startswith("## "): area = l.split(": ", 1)[1].lower()
-        elif m := re.match(r"^(\w+\.\w+) '(.*)' = ", l): out.append((m[1], m[2].lower(), area))
+        elif m := re.match(r"^([a-z_]+) '(.*)'$", l):
+            names = m[2].lower().split("' / '"); out += [(f"{m[1]}.{names[0]}|{area or ''}", n, area) for n in names]
+        elif out and l.endswith(":") and not l.startswith("'"): break                  # the states follow
     return out
 GATE = re.compile(r"brama|bramy|drzwi|wrota|garaz|garage|gate|door|furtk")
 def opens(call, rows):

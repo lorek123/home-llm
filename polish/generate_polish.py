@@ -6,7 +6,7 @@
 Differences from data/generate_data.py in acon96/home-llm:
   * grammar: users say "zgaś lampkę w sypialni", the entity is called "Lampka - Sypialnia"
   * tools: schemas dumped from Home Assistant (ha_tools.json), filtered per house as HA does
-  * prompt: the layout home-llm sends for FunctionGemma (areas as headings, date last)
+  * prompt: the layout home-llm sends for FunctionGemma (areas as headings, states and date last)
 """
 import argparse, copy, datetime as dt, hashlib, json, os, random, re, unicodedata
 from jinja2 import Environment
@@ -15,23 +15,43 @@ from lexicon import *
 HERE = os.path.dirname(os.path.abspath(__file__))
 PERSONA = ("Jesteś 'Al', pomocnym asystentem AI, który kontroluje urządzenia w domu. Wykonaj poniższe zadanie zgodnie z "
            "instrukcją lub odpowiedz na poniższe pytanie, korzystając wyłącznie z podanych informacji.")
-# DEFAULT_PROMPT_BASE + NO_SYSTEM_PROMPT_EXTRAS from custom_components/llama_conversation/const.py, Polish labels
-PROMPT = Environment().from_string("""{{ persona }}
-Urządzenia:
-{%- for device in devices | selectattr('area_id', 'none'): %}
-{{ device.entity_id }} '{{ device.name }}' = {{ device.state }}{{ ([""] + device.attributes) | join(";") }}
+# PROMPT_BASE_STATES_LAST + NO_SYSTEM_PROMPT_EXTRAS from custom_components/llama_conversation/const.py. Keep them the same:
+# the devices come first and never change, the current states come last, so little has to be read again.
+LAYOUT = """{{ persona }}
+<devices>:
+{%- macro row(device) %}
+{{ device.entity_id.split('.')[0] }} '{{ device.name }}'
+{%- for alias in devices | selectattr('is_alias') | selectattr('entity_id', 'eq', device.entity_id) %} / '{{ alias.name }}'{% endfor %}
+{%- endmacro %}
+{%- for device in devices | rejectattr('is_alias') | selectattr('area_id', 'none') %}{{ row(device) }}{% endfor %}
+{%- for area in devices | rejectattr('is_alias') | rejectattr('area_id', 'none') | groupby('area_name') %}
+## <area>: {{ area.grouper }}
+{%- for device in area.list %}{{ row(device) }}{% endfor %}
 {%- endfor %}
-{%- for area in devices | rejectattr('area_id', 'none') | groupby('area_name') %}
-## Obszar: {{ area.grouper }}
+<states>:
+{%- set current = namespace(devices=[]) %}
+{%- for device in devices | rejectattr('is_alias') if device.entity_id.split('.')[0] not in ('scene', 'button', 'input_button', 'event') and (device.state not in ('off', 'closed') or device.attributes) %}
+{%- set current.devices = current.devices + [device] %}
+{%- endfor %}
+{%- for device in current.devices | selectattr('area_id', 'none') %}
+'{{ device.name }}' = {{ ([device.state] + device.attributes) | join(";") }}
+{%- endfor %}
+{%- for area in current.devices | rejectattr('area_id', 'none') | groupby('area_name') %}
+## <area>: {{ area.grouper }}
 {%- for device in area.list %}
-{{ device.entity_id }} '{{ device.name }}' = {{ device.state }};{{ device.attributes | join(";") }}
+'{{ device.name }}' = {{ ([device.state] + device.attributes) | join(";") }}
 {%- endfor %}
 {%- endfor %}
 {%- if room %}
 {{ room }}
 {%- endif %}
 {{ date }}
-Instrukcja użytkownika:""".replace("'): %}", "') %}"))
+<user_instruction>:"""
+def layout(**labels):
+    s = LAYOUT
+    for k, v in labels.items(): s = s.replace(f"<{k}>", v)
+    return Environment().from_string(s)
+PROMPT = layout(devices="Urządzenia", area="Obszar", states="Stan teraz (czego tu nie ma, jest wyłączone lub zamknięte)", user_instruction="Instrukcja użytkownika")
 DAYS_ACC = ["poniedziałek", "wtorek", "środę", "czwartek", "piątek", "sobotę", "niedzielę"]
 DAYS_NOM = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
 MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"]
@@ -260,7 +280,7 @@ class House:
             s.rows.append(dict(entity_id=f"{d}.{slug(nm)}", name=nm, state=v + UNITS.get(w, ""), attributes=[], area=a, more=more))
         R.shuffle(s.rows)
         # home-llm lists every alias as a row of its own, right after the device
-        s.rows = [{**{k: v for k, v in r.items() if k != "more"}, "name": n} for r in s.rows for n in [r["name"]] + r["more"]]
+        s.rows = [{**{k: v for k, v in r.items() if k != "more"}, "name": n, "is_alias": i > 0} for r in s.rows for i, n in enumerate([r["name"]] + r["more"])]
         for r in s.rows:
             a = r.pop("area"); on = s.has_areas and a
             r["area_id"] = slug(a[0]) if on else None; r["area_name"] = a[0] if on else None
@@ -756,7 +776,7 @@ def example():
             msgs.append({"role": "assistant", "content": "", "train_on_turn": True, "tool_calls": [{"function": {"name": h.names[n], "arguments": json.dumps(a, ensure_ascii=False)}} for n, a, _ in calls]})
             msgs += result_messages(h, calls, fail)
         msgs.append({"role": "assistant", "content": ans, "train_on_turn": True})
-    return {"messages": msgs, "tools": json.dumps(tools, ensure_ascii=False)}, {"kind": kind, "expected": sorted({e.eid for t in turns for c in t[1] for e in c[2]})}
+    return {"messages": msgs, "tools": json.dumps(tools, ensure_ascii=False)}, {"kind": kind, "expected": sorted({e.eid for t in turns for c in t[1] for e in c[2]}), "devices": [[r["entity_id"], r["name"], r["area_name"], r["state"]] for r in h.rows]}
 
 def main(prefix="pl", train=24000, test=1000):
     p = argparse.ArgumentParser(); p.add_argument("--train", type=int, default=train); p.add_argument("--test", type=int, default=test); p.add_argument("--seed", type=int, default=42); p.add_argument("--out", default="out")

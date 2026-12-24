@@ -43,7 +43,7 @@ def main():
     if lang == "en": import generate_english
     import generate_polish as g
     h = g.House.__new__(g.House); h.timers = home.get("timers", False); h.here = (home["voice_area"],) if home.get("voice_area") else None; h.now = datetime.datetime(2026, 12, 23, 18, 5)
-    h.rows = [dict(entity_id=d["entity_id"], name=d["name"], state=str(d["state"]), attributes=d.get("attributes", []), area_id=g.slug(d["area"]) if d.get("area") else None, area_name=d.get("area") or None) for d in dev]
+    h.rows = [dict(entity_id=d["entity_id"], name=d["name"], state=str(d["state"]), attributes=d.get("attributes", []), area_id=g.slug(d["area"]) if d.get("area") else None, area_name=d.get("area") or None, is_alias=any(o["entity_id"] == d["entity_id"] for o in dev[:i])) for i, d in enumerate(dev)]
     h.ents = [type("E", (), {"domain": "todo", "name": d["name"]}) for d in dev if d["entity_id"].startswith("todo.")]
     while True:
         tools = h.tools()

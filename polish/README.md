@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ## Steps
-1. **Baseline, on the machine that will run it at home:** `llama-server --jinja --special --skip-chat-parsing --swa-full -np 1 -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`. It also prints reply times. If they are too long, expose fewer entities or tools and decide that before training.
+1. **Baseline, on the machine that will run it at home:** `llama-server --jinja --special --skip-chat-parsing --swa-full -np 1 -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`. It also prints reply times. Use this run for the speed. Its accuracy says little here, because the published model learned another prompt layout and hasn't been trained on our data.
 2. **Make it yours:** edit `lexicon.py` and `make_hand_eval.py`, then create the files again. The checksums will no longer match.
 3. **Check:** inside Axolotl 0.22.0 or newer, run `python check_masking.py functiongemma-270m-pl.yml out/pl_val.jsonl 200`.
 4. **Train:** copy `pl_train.jsonl` and `pl_val.jsonl` to `/workspace/data/datasets/`, then `axolotl train functiongemma-270m-pl.yml`.
@@ -41,36 +41,39 @@ cp chat_template.inference.jinja CHECKPOINT/chat_template.jinja   # from this fo
 cp BASE_MODEL/tokenizer.model CHECKPOINT/                         # transformers 5 doesn't save it, the converter wants it
 python convert_hf_to_gguf.py CHECKPOINT --outfile raw.gguf --outtype f16
 python gguf-py/gguf/scripts/gguf_new_metadata.py --special-token eot "<start_function_response>" raw.gguf home-functiongemma-270m-pl.gguf
-llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q8.gguf Q8_0      # optional, smaller; score it too
+llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q8.gguf Q8_0      # half the size
+llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q4.gguf Q4_0      # reads the prompt about 25% faster
 ```
 
 6. **Serve:** `llama-server --jinja --special --skip-chat-parsing --swa-full -np 1 --alias home-functiongemma-270m-pl -m home-functiongemma-270m-pl.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
-7. **Score** every test file again.
+7. **Score** every test file again. Score Q8_0 and Q4_0 separately, and use Q4_0 only if it loses nothing that matters, above all no unsafe actions.
 
 ## Connecting it to home-llm
 1. **Install the integration from this branch.** The upstream version drops numbers and lists from FunctionGemma calls, lists every device twice in current Home Assistant, and sends llama-server tool results that it rejects.
-2. **Add it as a "llama.cpp server" backend** and keep `home-functiongemma` in the model name (the `--alias` above does that). home-llm uses the name to pick the right settings when you add the model.
-3. **Check those settings:** tool call prefix `<start_function_call>`, suffix `<end_function_call>`, in-context examples off, tool response as string on. An entry made before this branch keeps its old settings, so add the model again.
+2. **Add it as a "llama.cpp server" backend** and keep `home-functiongemma-270m-pl` in the model name (the `--alias` above does that). home-llm uses the name to pick the right settings when you add the model, including the prompt layout this model is trained on. Choose Polish as the prompt language.
+3. **Check those settings:** tool call prefix `<start_function_call>`, suffix `<end_function_call>`, in-context examples off, tool response as string on, and "Prepare the prompt when a voice satellite starts listening" on. An entry made before this branch keeps its old settings, so add the model again.
 4. **In "Extra request parameters",** add `stop` with the value `["<start_function_response>", "<end_of_turn>"]`. Otherwise these markers end up in the spoken reply.
 
 Why the server options matter:
 - `--special` keeps the call markers in the text. Current llama.cpp doesn't turn FunctionGemma calls into structured tool calls, so home-llm looks for the markers.
-- `--swa-full` keeps the whole prompt cached. Without it, one changed device state made llama-server read all 5,400 tokens again.
+- `--swa-full` keeps the whole prompt cached. Without it, one changed device state made llama-server read the whole prompt again.
 - `-np 1` keeps a single conversation slot, so the cache isn't split.
 - `--skip-chat-parsing` goes with our chat template. Without it, llama-server refuses replies that contain a call.
 
 ## Running on a small CPU (Intel N100)
-Measured with a random-weight model of the 270M's size and a real home's prompt (5,388 tokens), on two 2.3 GHz Xeon cores limited to the N100's instruction set. The N100 itself has not been timed.
+Three things keep the wait short:
+- **Prompt layout:** the devices come first and never change. What is on or open now, and the sensor readings, come last. When a device changes, only that last part is read again. Technical entity IDs are left out, because the model calls devices by name.
+- **Warm-up:** when a voice satellite starts listening, home-llm sends the current prompt to llama-server while you are still speaking. It does nothing if an earlier conversation on that satellite is still open, because that prompt is already cached. The phone app has no satellite, so commands from it get no warm-up.
+- **`--swa-full`:** without it the first point doesn't work.
 
-| Q8_0, with `--swa-full` | Time to a finished reply of 30 tokens |
-|---|---|
-| First command after a restart | 21 s |
-| Another command, nothing changed | 1.1 s |
-| After the first sensor in the list changed | 10 s (22 s without `--swa-full`) |
-| The same, if sensors come last in the prompt | 3.8 s |
+Measured with a random-weight Q8_0 model of the 270M's size and a real home's prompt, on two 2.3 GHz Xeon cores limited to the N100's instruction set. The N100 itself has not been timed.
 
-- Everything after the first changed row is read again, so hide sensors nobody asks about. Fewer tools only help the first command.
-- Q8_0 is half the size of f16. Q4_0 read the prompt about 25% faster than Q8_0, but score it before using it.
+| Time to a finished reply of 30 tokens | Before | Now |
+|---|---|---|
+| First command after a restart | 21 s | 18 s |
+| A device or sensor changed, no warm-up | 10 s | 2.7 s |
+| The same, after the warm-up (it takes about 2 s) | - | 1.0 s |
+
 - The 1B fallback has about seven times more to compute per token, so it is not realistic on this CPU.
 
 ## Versions

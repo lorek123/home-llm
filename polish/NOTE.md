@@ -1,6 +1,6 @@
 # Handover note: Polish Home-FunctionGemma-270m
 
-Written by Claude (Anthropic's AI assistant) for Artur's friend. Last updated 24 December 2026.
+Written by Claude (Anthropic's AI assistant) for Artur's friend. Last updated 25 December 2026.
 
 Hi! Artur wants a small Polish voice-control model for Home Assistant, based on `acon96/Home-FunctionGemma-270m`. I built the dataset, tests and training config. **Nothing has been trained yet, and I had no GPU.** Before anyone pays for one, I'd value your eyes on the questions below.
 
@@ -21,7 +21,7 @@ It takes one to two minutes. `README.md` has the training steps. Everything I ad
 ## What it should learn
 The input is a list of the home's devices, the tool declarations and a Polish command. The output is one or more tool calls, then a short confirmation. For example, "zgaś lampkę nocną w sypialni" becomes `intent__HassTurnOff{name:"Lampka Hue - Sypialnia"}`. The hard part is mapping inflected speech to the exact device name.
 
-Half of the homes have aliases, which home-llm lists as extra rows for the same device. Homes go up to 100 rows. For "zgaś światło" without a room, the model uses the room of the voice device if the prompt names it, and asks otherwise.
+The prompt lists every device once, with its aliases on the same line. A second list then gives the current states, and anything missing from it is off or closed. This layout is ours, not upstream's: it lets llama-server keep the long first part cached on a slow CPU. The price is that the model has to look in two places. Watch the questions about states (kind `status`) in the test sets for that. Half of the homes have aliases, and homes go up to 100 names. For "zgaś światło" without a room, the model uses the room of the voice device if the prompt names it, and asks otherwise.
 
 Doors need care. In Home Assistant, "zamknij" is `HassTurnOn` for a lock but `HassTurnOff` for a garage door or gate. The data has both kinds, often in the same home. For a bare "otwórz drzwi", the model acts if there is one door and asks if there are more.
 
@@ -33,7 +33,7 @@ Doors need care. In Home Assistant, "zamknij" is `HassTurnOn` for a lock but `Ha
 
 ## Where I'd like your opinion
 - **Starting point:** do you agree with the model choice below?
-- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 come from upstream's config, not from tuning. That is 1,500 steps over about 110M tokens. A short pilot at 1e-4 and 2e-4 on a few thousand rows would be cheap. Only around 40 of 4,700 tokens per row carry loss.
+- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 come from upstream's config, not from tuning. That is 1,500 steps over about 103M tokens. A short pilot at 1e-4 and 2e-4 on a few thousand rows would be cheap. Only around 40 of 4,700 tokens per row carry loss.
 - **Data variety:** everything comes from templates that I wrote. I'd consider adding LLM paraphrases, checked with `validate_in_ha.py`, or real commands from Artur's home.
 - **English share:** Artur is fine with mixing in some English (see below). How much would you add? The files are ready (see below).
 - **Pass mark:** is the one below sensible?
@@ -70,7 +70,7 @@ Doors need care. In Home Assistant, "zamknij" is `HassTurnOn` for a lock but `Ha
 | Training text equals the inference template's output | 600 of 600 sampled rows |
 | English set: arguments and devices | 0 failures in 7,340 calls, 0 wrong in 2,719 examples |
 | Loss covers every call, its stop token and every answer | yes, in the same 600 rows |
-| Length | mean 4,598 tokens, longest sampled 7,277, limit 8,192 |
+| Length | mean 4,305 tokens, longest sampled 6,306, limit 8,192 |
 | Config | ran in Axolotl 0.22.0 on CPU: 4 steps with a tiny model and 16 shortened rows, checkpoints saved |
 | home-llm's parser on 30,366 of our calls | upstream kept 17,999 intact; with this branch's fix 30,365 (the exception is brightness 1%, which home-llm turns into 255) |
 | Full round trip: home-llm's client, llama-server (`47bde17`) and Home Assistant's tools | worked with a tiny model trained on that one command: a lamp set to 40%, a garage door closed, then a spoken reply |
