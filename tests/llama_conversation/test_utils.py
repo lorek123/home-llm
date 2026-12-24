@@ -469,3 +469,21 @@ def test_get_oai_formatted_messages_keeps_plain_assistant_replies():
 
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
     assert messages[1]["content"] == "Helsinki."
+
+
+@pytest.mark.parametrize(("raw_call", "expected"), [
+    (
+        "call:HassLightSet{area:<escape>Kitchen<escape>,brightness:40,domain:[<escape>light<escape>,<escape>switch<escape>]}",
+        {"area": "Kitchen", "brightness": 40, "domain": ["light", "switch"]},
+    ),
+    (
+        "call:HassClimateSetTemperature{name:<escape>Bedroom, left: {old}<escape>,temperature:21.5}",
+        {"name": "Bedroom, left: {old}", "temperature": 21.5},
+    ),
+    ("call:HassBroadcast{urgent:true,meta:{count:[1,2]}}", {"urgent": True, "meta": {"count": [1, 2]}}),
+    ("call:GetLiveContext{}", {}),
+])
+def test_parse_raw_tool_call_gemma_format_keeps_every_argument_type(raw_call, expected):
+    tool_input, _ = utils.parse_raw_tool_call(raw_call, "agent")
+    assert tool_input.tool_name == raw_call[len("call:"):raw_call.index("{")]
+    assert tool_input.tool_args == expected

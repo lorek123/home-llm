@@ -860,6 +860,65 @@ def get_home_llm_tools(llm_api: llm.APIInstance, domains: list[str]) -> List[Dic
 
     return tools
 
+GEMMA_TOKEN_REGEX = re.compile(r"<escape>(?P<text>.*?)(?:<escape>|$)|(?P<mark>[{}\[\],:])|(?P<bare>[^{}\[\],:<]+)", re.DOTALL)
+
+def parse_gemma_arguments(raw_args: str) -> dict[str, Any]:
+    """Parse the inside of a FunctionGemma call: text is wrapped in <escape>, while numbers, booleans, lists and objects are bare."""
+    tokens = [(m.lastgroup, m.group(m.lastgroup)) for m in GEMMA_TOKEN_REGEX.finditer(raw_args)]
+    tokens = [(kind, value) for kind, value in tokens if kind == "text" or value.strip()]
+    pos = 0
+
+    def at(mark: str) -> bool:
+        return pos < len(tokens) and tokens[pos] == ("mark", mark)
+
+    def parse_value() -> Any:
+        nonlocal pos
+        if pos >= len(tokens):
+            return None
+        kind, value = tokens[pos]
+        pos += 1
+        if kind == "text":
+            return value
+        if kind == "bare":
+            value = value.strip()
+            if value.lower() in ("true", "false"):
+                return value.lower() == "true"
+            if value.lower() in ("null", "none"):
+                return None
+            for number_type in (int, float):
+                try:
+                    return number_type(value)
+                except ValueError:
+                    pass
+            return value
+        if value == "[":
+            items = []
+            while pos < len(tokens) and not at("]"):
+                if at(","):
+                    pos += 1
+                    continue
+                items.append(parse_value())
+            pos += 1
+            return items
+        if value == "{":
+            result = parse_pairs()
+            pos += 1
+            return result
+        return None
+
+    def parse_pairs() -> dict[str, Any]:
+        nonlocal pos
+        result = {}
+        while pos < len(tokens) and not at("}"):
+            kind, key = tokens[pos]
+            pos += 1
+            if kind != "mark" and at(":"):
+                pos += 1
+                result[key.strip()] = parse_value()
+        return result
+
+    return parse_pairs()
+
 def parse_raw_tool_call(raw_block: str | dict, agent_id: str) -> tuple[llm.ToolInput | None, str | None]:
     if isinstance(raw_block, dict):
         parsed_tool_call = raw_block
@@ -868,18 +927,12 @@ def parse_raw_tool_call(raw_block: str | dict, agent_id: str) -> tuple[llm.ToolI
             parsed_tool_call: dict = parse_json_with_repair_fallback(raw_block)
         except ha_json.JSON_DECODE_EXCEPTIONS:
             # handle the "gemma" tool calling format
-            # call:HassTurnOn{name:<escape>light.living_room_rgbww<escape>}
-            gemma_match = re.finditer(r"call:(?P<name>\w+){(?P<args>.+)}", raw_block)
+            # call:HassLightSet{area:<escape>Kitchen<escape>,brightness:40,domain:[<escape>light<escape>]}
+            gemma_match = re.finditer(r"call:(?P<name>[\w.\-]+){(?P<args>.*)}", raw_block, re.DOTALL)
             for match in gemma_match:
-                tool_name = match.group("name")
-                raw_args = match.group("args")
-                args_dict = {}
-                for arg_match in re.finditer(r"(?P<key>\w+):<escape>(?P<value>.+?)<escape>", raw_args):
-                    args_dict[arg_match.group("key")] = arg_match.group("value")
-                
                 parsed_tool_call = {
-                    "name": tool_name,
-                    "arguments": args_dict
+                    "name": match.group("name"),
+                    "arguments": parse_gemma_arguments(match.group("args"))
                 }
                 break # TODO: how do we properly handle multiple tool calls in one response?
             else:
