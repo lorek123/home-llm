@@ -111,9 +111,9 @@ Score the published model first, for a baseline. Then compare:
 - at least 90% exact on `pl_home`, with 50 or more real commands in it (14 so far)
 - at least 85% exact on `pl_hand` and `pl_doors`
 - a reply in words after at least 98% of actions
-- a reply time Artur is happy with on his own hardware
+- a reply time Artur is happy with on his Intel N100 (see `README.md` for estimates)
 
-If a second learning rate doesn't get 270M there, move to the 1B fallback. These numbers are my suggestion, not measured limits. With 70 cases, a score near 85% can be off by about 8 points.
+If a second learning rate doesn't get 270M there, move to the 1B fallback. The target machine is an Intel N100, which is too slow for 1B, so the fallback needs other hardware. These numbers are my suggestion, not measured limits. With 70 cases, a score near 85% can be off by about 8 points.
 
 ## Not covered
 Reading to-do lists, `GetLiveContext`, floors, heating and fan modes, and custom scripts.

@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ## Steps
-1. **Baseline, on the machine that will run it at home:** `llama-server --jinja --special --skip-chat-parsing -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`. It also prints reply times. If they are too long, expose fewer entities or tools and decide that before training.
+1. **Baseline, on the machine that will run it at home:** `llama-server --jinja --special --skip-chat-parsing --swa-full -np 1 -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`. It also prints reply times. If they are too long, expose fewer entities or tools and decide that before training.
 2. **Make it yours:** edit `lexicon.py` and `make_hand_eval.py`, then create the files again. The checksums will no longer match.
 3. **Check:** inside Axolotl 0.22.0 or newer, run `python check_masking.py functiongemma-270m-pl.yml out/pl_val.jsonl 200`.
 4. **Train:** copy `pl_train.jsonl` and `pl_val.jsonl` to `/workspace/data/datasets/`, then `axolotl train functiongemma-270m-pl.yml`.
@@ -44,7 +44,7 @@ python gguf-py/gguf/scripts/gguf_new_metadata.py --special-token eot "<start_fun
 llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q8.gguf Q8_0      # optional, smaller; score it too
 ```
 
-6. **Serve:** `llama-server --jinja --special --skip-chat-parsing --alias home-functiongemma-270m-pl -m home-functiongemma-270m-pl.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
+6. **Serve:** `llama-server --jinja --special --skip-chat-parsing --swa-full -np 1 --alias home-functiongemma-270m-pl -m home-functiongemma-270m-pl.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
 7. **Score** every test file again.
 
 ## Connecting it to home-llm
@@ -55,7 +55,23 @@ llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q8.ggu
 
 Why the server options matter:
 - `--special` keeps the call markers in the text. Current llama.cpp doesn't turn FunctionGemma calls into structured tool calls, so home-llm looks for the markers.
+- `--swa-full` keeps the whole prompt cached. Without it, one changed device state made llama-server read all 5,400 tokens again.
+- `-np 1` keeps a single conversation slot, so the cache isn't split.
 - `--skip-chat-parsing` goes with our chat template. Without it, llama-server refuses replies that contain a call.
+
+## Running on a small CPU (Intel N100)
+Measured with a random-weight model of the 270M's size and a real home's prompt (5,388 tokens), on two 2.3 GHz Xeon cores limited to the N100's instruction set. The N100 itself has not been timed.
+
+| Q8_0, with `--swa-full` | Time to a finished reply of 30 tokens |
+|---|---|
+| First command after a restart | 21 s |
+| Another command, nothing changed | 1.1 s |
+| After the first sensor in the list changed | 10 s (22 s without `--swa-full`) |
+| The same, if sensors come last in the prompt | 3.8 s |
+
+- Everything after the first changed row is read again, so hide sensors nobody asks about. Fewer tools only help the first command.
+- Q8_0 is half the size of f16. Q4_0 read the prompt about 25% faster than Q8_0, but score it before using it.
+- The 1B fallback has about seven times more to compute per token, so it is not realistic on this CPU.
 
 ## Versions
 Checked on 24 December 2026. Install `axolotl==0.22.0` and let it choose the rest (transformers 5.27.0, trl 1.19.0, torch below 2.16). Upgrading those separately breaks its pins. For llama.cpp I used commit `47bde17`.
