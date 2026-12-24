@@ -6,6 +6,8 @@ Edit freely: add your own rooms and devices here first, it is the cheapest quali
 """
 AREAS = [
     ("Salon", "w salonie", "salonu", "salon"),
+    ("Duży pokój", "w dużym pokoju", "dużego pokoju", "duży pokój"),
+    ("Mały pokój", "w małym pokoju", "małego pokoju", "mały pokój"),
     ("Kuchnia", "w kuchni", "kuchni", "kuchnię"),
     ("Sypialnia", "w sypialni", "sypialni", "sypialnię"),
     ("Łazienka", "w łazience", "łazienki", "łazienkę"),
@@ -43,7 +45,7 @@ AREAS = [
 OUTDOOR = {"Taras", "Balkon", "Ogród", "Podjazd"}
 # rooms that must not share a house, because one name is a loose form of the other
 CONFLICTS = [{"Łazienka", "Duża łazienka"}, {"Łazienka", "Mała łazienka"}, {"Sypialnia", "Sypialnia rodziców"},
-             {"Salon", "Pokój dzienny"}, {"Strych", "Poddasze"}, {"Przedpokój", "Korytarz", "Wiatrołap"},
+             {"Salon", "Pokój dzienny"}, {"Salon", "Duży pokój"}, {"Pokój dzienny", "Duży pokój"}, {"Strych", "Poddasze"}, {"Przedpokój", "Korytarz", "Wiatrołap"},
              {"Biuro", "Gabinet"}, {"Pokój dzieci", "Pokój Zosi"}, {"Pokój dzieci", "Pokój Antka"}]
 
 N = lambda *a: dict(zip(("nom", "gen", "acc", "loc", "g"), a))
@@ -78,7 +80,7 @@ MARKIZA = N("markiza", "markizy", "markizę", "markizie", "f")
 GATES = {"Garaż": N("brama garażowa", "bramy garażowej", "bramę garażową", "bramie garażowej", "f"),
          "Podjazd": N("brama wjazdowa", "bramy wjazdowej", "bramę wjazdową", "bramie wjazdowej", "f")}
 _any = None
-_kit = {"Kuchnia", "Jadalnia", "Salon", "Biuro", "Pokój dzienny"}
+_kit = {"Duży pokój", "Kuchnia", "Jadalnia", "Salon", "Biuro", "Pokój dzienny"}
 _util = {"Łazienka", "Pralnia", "Kotłownia", "Piwnica", "Garaż", "Duża łazienka", "Mała łazienka"}
 SWITCHES = [
     (N("gniazdko", "gniazdka", "gniazdko", "gniazdku", "n"), _any),
@@ -180,11 +182,15 @@ KTORY = {"m": "który", "f": "którą", "n": "które", "p": "które"}
 # ---- added in v2
 SCENES = ["film", "dobranoc", "kolacja", "poranek", "impreza", "relaks", "czytanie", "wyjście z domu", "praca", "romantyczna"]
 EN_ROOMS = {"Salon": "Living room", "Kuchnia": "Kitchen", "Sypialnia": "Bedroom", "Łazienka": "Bathroom", "Garaż": "Garage", "Biuro": "Office",
-            "Ogród": "Garden", "Taras": "Terrace", "Przedpokój": "Hallway", "Piwnica": "Basement", "Jadalnia": "Dining room", "Balkon": "Balcony"}
+            "Ogród": "Garden", "Taras": "Terrace", "Przedpokój": "Hallway", "Piwnica": "Basement", "Jadalnia": "Dining room", "Balkon": "Balcony",
+            "Korytarz": "Corridor", "Gabinet": "Study", "Pokój dzieci": "Kids room", "Pokój gościnny": "Guest room", "Pokój dzienny": "Living room", "Strych": "Attic",
+            "Pralnia": "Laundry room", "Garderoba": "Wardrobe", "Toaleta": "Toilet", "Mały pokój": "Small room", "Duży pokój": "Big room"}
 EN_NOUNS = {"światło": "light", "oświetlenie": "lights", "lampa": "lamp", "lampka nocna": "bedside lamp", "lampa stojąca": "floor lamp", "żyrandol": "chandelier",
             "taśma LED": "LED strip", "światło sufitowe": "ceiling light", "roleta": "blind", "rolety": "blinds", "zasłony": "curtains", "gniazdko": "plug",
             "telewizor": "TV", "głośnik": "speaker", "wentylator": "fan", "wentylator sufitowy": "ceiling fan", "termostat": "thermostat", "grzejnik": "radiator",
-            "klimatyzacja": "AC", "czajnik": "kettle", "ekspres do kawy": "coffee machine", "brama garażowa": "door"}
+            "klimatyzacja": "AC", "czajnik": "kettle", "ekspres do kawy": "coffee machine", "brama garażowa": "door", "światło główne": "ceiling light", "kinkiet": "wall light", "lampka": "small lamp", "lampa wisząca": "pendant light",
+            "żaluzje": "shutters", "oczyszczacz powietrza": "air purifier", "nawilżacz": "humidifier", "pralka": "washing machine", "zmywarka": "dishwasher", "soundbar": "soundbar",
+            "listwa zasilająca": "power strip", "okap": "hood", "radio": "radio", "klimatyzator": "air conditioner", "wiatrak": "fan"}
 # Words that never occur in training. Used only for pl_test_newwords.jsonl
 NEW = dict(
     AREAS=[("Altana", "w altanie", "altany", "altanę"), ("Antresola", "na antresoli", "antresoli", "antresolę"), ("Sauna", "w saunie", "sauny", "saunę"),

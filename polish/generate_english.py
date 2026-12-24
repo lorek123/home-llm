@@ -51,6 +51,9 @@ Devices:
 {{ device.entity_id }} '{{ device.name }}' = {{ device.state }};{{ device.attributes | join(";") }}
 {%- endfor %}
 {%- endfor %}
+{%- if room %}
+{{ room }}
+{%- endif %}
 {{ date }}
 User instruction:""")
 g.SONGS = ["Bohemian Rhapsody", "Morning podcast", "Jazz FM", "Bluey", "The News", "Chopin: Nocturnes"]
@@ -79,6 +82,11 @@ def friendly(e, in_area):
     if q < .13 and not in_area: return g.slug(f"{a} {n}")
     return R.choice([f"{a} {n}", f"{a} {n}", f"{a} {c}", f"{a} - {c}", f"{c} - {a}", f"{c} ({a.lower()})", f"{c} {e.area[1]}"] + ([c] * 5 if in_area else []))
 g.friendly = friendly
+def alias_forms(e):
+    n = e.noun["nom"] + (" " + e.mod if e.mod else ""); f = [n]
+    if e.area: f += [f"{e.area[2]} {n}", f"{e.area[2]} {n}", f"{n} {e.area[1]}"]
+    return sorted({x for x in f if x.lower() != e.name.lower()})
+g.alias_forms = alias_forms; g.EN_NOUNS = {}; g.GENERIC = {"light", "lights", "lamp", "blind", "blinds"}; g.UNITS = {"temperature": " °C", "humidity": " %"}
 
 class House(g.House):
     def build(s):
@@ -118,7 +126,7 @@ class House(g.House):
         if R.random() < .3:
             for w in R.sample(SCENES, R.randint(1, 3)): add("scene", N(w + " scene")); s.ents[-1].word = w; s.ents[-1].name = R.choice([cap(w), "Scene " + w, cap(w) + " scene"])
     def prompt(s):
-        n = s.now; return g.PROMPT.render(persona=g.PERSONA, devices=s.rows, date=f"The current time and date is {n:%I:%M %p on %A %B %d, %Y}")
+        n = s.now; return g.PROMPT.render(persona=g.PERSONA, devices=s.rows, room=s.room_line(), date=f"The current time and date is {n:%I:%M %p on %A %B %d, %Y}")
 g.House = House
 
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(); TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -264,6 +272,7 @@ def a_missing(h):
     v = ["lock {x}", "unlock {x}"] if dom == "lock" else ov(e, R.random() < .5)
     return say([R.choice(v)], e.ref()), [], R.choice(["I can't find {n}.", "I don't see {n} in this home.", "There is no such device: {n}."]).format(n=e.spoken()[0].lower() + e.spoken()[1:])
 def a_ambiguous(h):
+    if h.here: raise Skip
     d = {}
     for e in h.of("light", "cover", "media_player", "fan"):
         if e.area and not e.mod and " " not in e.noun["nom"] and not e.pl and e.head not in ("light", "door", "gate"): d.setdefault(e.noun["nom"], []).append(e)
@@ -271,6 +280,22 @@ def a_ambiguous(h):
     if not d: raise Skip
     v = R.choice(d); on = R.random() < .5; h.pending = (v, on); l = [x.area[1] for x in v]
     return say([R.choice(ov(v[0], on))], "the " + v[0].noun["nom"]), [], f"Which {v[0].noun['nom']}: {', '.join(l[:-1])} or {l[-1]}?"
+def a_which(h):
+    d = R.choice(["light", "light", "light", "cover"]); on = R.random() < .5
+    L = [e for e in h.of(d) if e.area and (d == "light" or e.head in ("blind", "blinds"))]; areas = [a for a in h.areas if any(e.area is a for e in L)]
+    x = R.choice(["the light", "the lights", "the lights"] if d == "light" else ["the blind", "the blinds"])
+    if len(areas) < 2 or any("the " + n.lower() == x for e in h.ents for n in [e.name] + e.aliases): raise Skip
+    def do(a):
+        M = [e for e in L if e.area is a]; ans = f"The {'lights' if d == 'light' else 'blinds'} {a[1]} are {('on' if on else 'off') if d == 'light' else 'open' if on else 'closed'}."
+        if h.has_areas and len([e for e in h.of(d) if e.area is a]) == len(M): return [("HassTurnOn" if on else "HassTurnOff", {"area": a[0], "domain": [d]}, M)], ans
+        if len(M) != 1: raise Skip
+        M[0].said = x + " " + a[1]; return [("HassTurnOn" if on else "HassTurnOff", h.target(M[0]), M)], ans
+    u = say((ON if on else OFF) if d == "light" else OPEN if on else CLOSE, x); h.answer = None
+    if h.here:
+        if h.here not in areas: raise Skip
+        c, ans = do(h.here); return u, c, ans
+    h.answer = (R.choice(areas), do); n = [a[1] for a in areas]
+    return u, [], f"Which room: {', '.join(n[:-1])} or {n[-1]}?" if len(n) < 5 else "Which room?"
 def a_scene(h):
     e = R.choice(h.of("scene") or [None])
     if e is None: raise Skip
@@ -289,7 +314,7 @@ def a_unsupported(h):
 CHAT = [(["thank you", "thanks", "great, thanks"], "You're welcome."), (["who are you?", "what's your name?"], "I'm Al, the assistant that controls this home."), (["hello", "hi", "good morning"], "Hi, how can I help?"),
         (["order a pizza", "call my mum", "book a taxi", "email my boss", "who won the game yesterday?", "write a poem about a cat"], "I can't do that. I only control the devices in this home.")]
 def a_chat(h): q, a = R.choice(CHAT); return Pool.pick(q), [], a
-W = dict(light=15, onoff=12, bright=9, color=8, cover=8, coverpos=5, lock=6, fan=4, climate=8, media=12, vacuum=8, todo=7, area=13, timer=16, status=11, missing=7, ambiguous=2, chat=2, scene=6, delay=6, negated=2, unsupported=3)
+W = dict(light=15, onoff=12, bright=9, color=8, cover=8, coverpos=5, lock=6, fan=4, climate=8, media=12, vacuum=8, todo=7, area=13, timer=16, status=11, missing=7, ambiguous=2, which=7, chat=2, scene=6, delay=6, negated=2, unsupported=3)
 g.ACTIONS = [(globals()["a_" + k], w) for k, w in W.items()]; SIMPLE = [(a_light, 5), (a_onoff, 4), (a_cover, 4), (a_lock, 2), (a_climate, 2), (a_bright, 2), (a_area, 2)]
 def multi(h):
     ps = [R.choices(*zip(*SIMPLE))[0](h) for _ in range(2 if R.random() < .85 else 3)]; ids = [id(e) for p in ps for c in p[1] for e in c[2]]
@@ -297,7 +322,11 @@ def multi(h):
     u = [p[0].rstrip("?.") for p in ps]; return u[0] + R.choice([" and ", " and ", ", then ", ", "]) + " and ".join(u[1:]), [c for p in ps for c in p[1]], " ".join(p[2] for p in ps)
 def conversation(h):
     r = R.random()
-    if r < .35:
+    if r < .2:
+        first = a_which(h)
+        if not h.answer: raise Skip
+        a, do = h.answer; c, ans = do(a); return "clarify", [first, (T(["{l}", "{l}", "{n}", "{n} please", "{l} please"], l=a[1], n=a[3]), c, ans)]
+    if r < .4:
         first = a_ambiguous(h); v, on = h.pending; e = R.choice(v); e.say_area = True; _, calls, ans = act(h, e, on)
         return "clarify", [first, (T(["{l}", "{l}", "the one {l}", "{l} please", "{x}"], l=e.area[1], x=e.ref()), calls, ans)]
     if r < .7:
@@ -306,7 +335,7 @@ def conversation(h):
             n = level(); return "followup", [first, (T(["now set {z} to {p}", "make {z} {p}", "actually, {p}", "change {z} to {p}"], z=z, p=pct(n)), [("HassLightSet", h.target(e, brightness=n), [e])], done(e, f"set to {n}%"))]
         on = t == "HassTurnOff"; v = {(1, 1): "open {z}", (1, 0): "close {z}", (0, 1): "turn {z} on", (0, 0): "turn {z} off"}[(int(e.domain == "cover"), int(on))].format(z=z)
         return "followup", [first, (T(["now {v}", "{v}", "actually, {v}", "{v} again", "never mind, {v}"], v=v), [("HassTurnOn" if on else "HassTurnOff", h.target(e), [e])], act(h, e, on)[2])]
-    f = R.choices(*zip(*[x for x in g.ACTIONS if x[0] is not a_ambiguous]), k=2); return "newtopic", [f[0](h), f[1](h)]
+    f = R.choices(*zip(*[x for x in g.ACTIONS if x[0] not in (a_ambiguous, a_which)]), k=2); return "newtopic", [f[0](h), f[1](h)]
 def front(u, h):
     if re.match(r"(can|could|would|hey|I|in|on|please|don't|is|are|what)\b", u) or u.endswith("?"): return u
     for a in h.areas:

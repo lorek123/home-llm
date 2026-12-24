@@ -1,6 +1,6 @@
 # Handover note: Polish Home-FunctionGemma-270m
 
-Written by Claude (Anthropic's AI assistant) for Artur's friend, 23 December 2026.
+Written by Claude (Anthropic's AI assistant) for Artur's friend. Last updated 24 December 2026.
 
 Hi! Artur wants a small Polish voice-control model for Home Assistant, based on `acon96/Home-FunctionGemma-270m`. I built the dataset, tests and training config. **Nothing has been trained yet, and I had no GPU.** Before anyone pays for one, I'd value your eyes on the questions below.
 
@@ -21,31 +21,53 @@ It takes one to two minutes. `README.md` has the training steps. Everything I ad
 ## What it should learn
 The input is a list of the home's devices, the tool declarations and a Polish command. The output is one or more tool calls, then a short confirmation. For example, "zgaś lampkę nocną w sypialni" becomes `intent__HassTurnOff{name:"Lampka Hue - Sypialnia"}`. The hard part is mapping inflected speech to the exact device name.
 
+Half of the homes have aliases, which home-llm lists as extra rows for the same device. Homes go up to 100 rows. For "zgaś światło" without a room, the model uses the room of the voice device if the prompt names it, and asks otherwise.
+
 ## Please check these first
 1. **Stopping after a call.** The model should emit `<start_function_response>` once its calls are done. llama.cpp's built-in list of stop tokens (`llama-vocab.cpp`, master on 23 December) doesn't include it. If the GGUF metadata doesn't either, the model may go on to invent a tool result. `score.py` sends it as a stop string; I haven't confirmed that home-llm does.
 2. **The chat template.** Training uses a version with `{% generation %}` markers. Ship the GGUF with `chat_template.inference.jinja`, not the one Axolotl saves with the checkpoint.
 3. **The real tokenizer.** The Hugging Face model is gated, so I used the Gemma 3 vocabulary from `google/gemma_pytorch` and added the function tokens by hand. Please run `check_masking.py` with the real one.
 
 ## Where I'd like your opinion
-- **Starting point:** `google/functiongemma-270m-it` (current config) or acon96's fine-tune? His generator uses older tool names, without the prefix Home Assistant uses now.
-- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 are upstream's values, not tuned. That is 1,500 steps over about 100M tokens. Only around 40 of 4,200 tokens per row carry loss.
+- **Starting point:** do you agree with the model choice below?
+- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 come from upstream's config, not from tuning. That is 1,500 steps over about 112M tokens. Only around 40 of 4,700 tokens per row carry loss.
 - **Data variety:** everything comes from templates that I wrote. I'd consider adding LLM paraphrases, checked with `validate_in_ha.py`, or real commands from Artur's home.
 - **English share:** Artur is fine with mixing in some English (see below). How much would you add? The files are ready (see below).
-- **1B fallback:** what `pl_hand` score would make you stop tuning 270M and switch, and which 1B base would you pick?
+- **1B fallback:** what `pl_hand` score would make you stop tuning 270M and switch?
 
 ## Already decided by Artur
 - **English is fine in the training data.** `out/en_train.jsonl` is ready, but the config leaves it out until you two agree on the share. 6,000 rows next to the 24,000 Polish ones is 20%. Change it with `python3 generate_english.py --train N`. It uses English device names; English commands for a home with Polish names aren't covered.
-- **1B is the fallback** if 270M isn't good enough. Try 270M first. `acon96/tinyhome-polish-experimental` is an existing 1B Polish model, so it's worth scoring as a second baseline. The commands, tool schemas and expected calls carry over to another model. The chat template, the config and the `raw` field in tool messages are specific to FunctionGemma and would need replacing.
+- **1B is the fallback** if 270M isn't good enough. Try 270M first.
+
+## Which model to train
+**Recommendation:** start from `google/functiongemma-270m-it`. If it falls short, use the same data on `google/gemma-3-1b-it`.
+
+| Option | For | Against |
+|---|---|---|
+| `google/functiongemma-270m-it` | built for tool calls and meant to be fine-tuned; Gemma 3's training data covers 140+ languages | very small, so ambiguous requests may be hard |
+| `acon96/Home-FunctionGemma-270m` | already knows Home Assistant prompts | learned old tool names (`HassTurnOn`, `HassToggle`) and possibly the bugs listed below; no accuracy published |
+| `google/gemma-3-1b-it` (fallback) | same family and vocabulary, about four times larger | not trained for tool calls, slower, more memory. Needs FunctionGemma's tokenizer and template; I haven't tested that |
+| LiquidAI LFM2.5 (350M, 1.2B) | strong tool calling; acon96 now recommends the family | Polish isn't among its listed languages |
+| Qwen3.5-0.8B | Apache licence, meant for fine-tuning | different template and tool format, so the config and `raw` field would need redoing. I couldn't confirm how good its Polish is |
+| acon96's older 1B and 3B models, including `tinyhome-polish-experimental` | show the approach works | older bases, and the Polish one (2024) predates his current tool format, so `score.py` can't judge it fairly |
+
+**What acon96's work shows** (configs, model card and `docs/experiment-notes-*.md`)
+- He fully fine-tunes small models for one epoch on synthetic data. He doesn't use LoRA for the 270M.
+- The published 270M ran 597 steps at batch 32 (2 GPUs) with learning rate 2e-4. That is about 19,000 examples.
+- **The language has to be in the data.** His TinyLlama 1B scored 98% in English but 65% in Spanish. A later run with four languages scored 95-97% in the other languages and 99.6% in English. These are his own synthetic tests.
+- **Learning rate mattered more than data size in one comparison:** the same 1B model went from 87% to 98% when it went from 1e-5 to 2e-5. Try at least 1e-4 and 2e-4 here.
+- He scores checkpoints during training, and the last one wasn't always the best. The config saves four.
+- He advises exposing at most 32 entities.
 
 ## What I verified
 | Check | Result |
 |---|---|
-| Tool arguments against Home Assistant 2026.12.3's schemas | 0 failures in 26,928 calls (train and generated tests) |
-| Calls hit the intended devices, using Home Assistant's matcher | 0 wrong in 4,731 examples |
-| Training text equals the inference template's output | 3,000 of 3,000 sampled rows |
-| English set: arguments and devices | 0 failures in 7,456 calls, 0 wrong in 2,609 examples |
-| Loss covers every call, its stop token and every answer | yes, in the same 3,000 rows |
-| Length | mean 4,194 tokens, longest sampled 5,741, limit 8,192 |
+| Tool arguments against Home Assistant 2026.12.3's schemas | 0 failures in 26,355 calls |
+| Calls hit the intended devices, using Home Assistant's matcher | 0 wrong in 4,578 examples, aliases included |
+| Training text equals the inference template's output | 2,000 of 2,000 sampled rows |
+| English set: arguments and devices | 0 failures in 7,356 calls, 0 wrong in 2,109 examples |
+| Loss covers every call, its stop token and every answer | yes, in the same 2,000 rows |
+| Length | mean 4,683 tokens, longest sampled 7,330, limit 8,192 |
 | Config | accepted by Axolotl 0.22.1.dev0's schema |
 
 These show that the data is consistent. They don't show that the model will learn it.
@@ -70,6 +92,8 @@ Score the published model first, for a baseline. Then compare:
 | `pl_hand` | 70 commands written by hand. Closest to real use, but still written by me |
 | `pl_home` | Artur's real home, if he has made it. It isn't in git, so ask him. This one matters most |
 | `en_test_*` | the same three tests in English |
+
+`score.py` compares the devices a call reaches, so an alias counts the same as the main name.
 
 Besides accuracy, watch the "acted when it should not" line. The model can unlock doors and open the garage.
 

@@ -27,6 +27,9 @@ Urządzenia:
 {{ device.entity_id }} '{{ device.name }}' = {{ device.state }};{{ device.attributes | join(";") }}
 {%- endfor %}
 {%- endfor %}
+{%- if room %}
+{{ room }}
+{%- endif %}
 {{ date }}
 Instrukcja użytkownika:""".replace("'): %}", "') %}"))
 DAYS_ACC = ["poniedziałek", "wtorek", "środę", "czwartek", "piątek", "sobotę", "niedzielę"]
@@ -92,7 +95,7 @@ class Ent:
     def __init__(s, domain, noun, area=None, mod=None):
         s.domain, s.noun, s.area, s.mod = domain, noun, area, mod
         s.head = noun["nom"].split()[0]
-        s.name = s.eid = s.state = None; s.attrs = []; s.say_area = True
+        s.name = s.eid = s.state = s.said = s.called = None; s.attrs = []; s.aliases = []; s.say_area = True
     @property
     def dev(s): return s.domain
     def ref(s, case="acc", area=None):
@@ -103,6 +106,7 @@ class Ent:
         if s.area and use:
             loc, gen = s.area[1], s.area[2]
             out += " " + (loc if R.random() < .88 or s.mod else ("ze " if gen.startswith(("spi", "str")) else "z ") + gen)
+        s.said = out
         return out
     def spoken(s):
         return cap(s.noun["nom"] + (" " + s.mod if s.mod else "") + (" " + s.area[1] if s.area and s.say_area else ""))
@@ -126,6 +130,19 @@ def friendly(e, in_area):
     if R.random() < .05: s = unicodedata.normalize("NFKD", s.replace("ł", "l").replace("Ł", "L")).encode("ascii", "ignore").decode()
     return s
 
+GENERIC = {"światło", "światła", "oświetlenie", "lampa", "lampę", "roleta", "roletę", "rolety"}
+FACT_EN = {"temperatura": "Temperature", "wilgotność": "Humidity", "poziom CO2": "Carbon dioxide", "poziom pyłu PM2.5": "PM2.5", "okno": "Window Contact"}
+UNITS = {"temperatura": " °C", "wilgotność": " %", "poziom CO2": " ppm", "poziom pyłu PM2.5": " μg/m³"}
+def english_name(e):
+    n = EN_NOUNS.get(e.noun["nom"]); a = EN_ROOMS.get(e.area[0])
+    if not n or not a or e.mod: return None
+    return R.choice([f"{a} {n}", f"{a} {n.title()}", f"{a} {n} switch {a} {n}", f"{R.choice(['Shelly', 'Lidl', 'Aqara', 'Mi', 'Tuya'])} {n} {R.randint(1, 4)}"])
+def alias_forms(e):
+    """Nominative and accusative, with and without the room."""
+    m = " " + e.mod if e.mod else ""; a = " " + e.area[1] if e.area else ""
+    f = [e.noun["nom"] + m, e.noun["nom"] + m + a, e.noun["nom"] + m + a, e.noun["acc"] + m, e.noun["acc"] + m + a]
+    if e.area and not e.mod: f.append(e.noun["nom"] + " " + e.area[0].lower())
+    return sorted({x for x in f if x.lower() != e.name.lower()})
 def set_state(e):
     d, a = e.domain, []
     if d == "light":
@@ -153,7 +170,7 @@ class House:
         s.build(); s.finish()
     def build(s):
         while True:
-            areas = R.sample(AREAS, R.randint(2, 8)); names = {a[0] for a in areas}
+            areas = R.sample(AREAS, R.randint(2, 9)); names = {a[0] for a in areas}
             if not any(len(c & names) > 1 for c in CONFLICTS): break
         s.areas, s.has_areas, s.ents, s.facts = areas, R.random() < .8, [], []
         for a in areas:
@@ -183,6 +200,8 @@ class House:
                 for n in R.sample(MEDIA, R.choice([1, 1, 2])): s.ents.append(Ent("media_player", n, a))
             if R.random() < .3: s.facts.append(("sensor", "temperatura", a, f"{R.randint(150, 270) / 10}"))
             if R.random() < .15: s.facts.append(("sensor", "wilgotność", a, str(R.randint(30, 75))))
+            if R.random() < .08: s.facts.append(("sensor", "poziom CO2", a, str(R.randint(380, 1600))))
+            if R.random() < .06: s.facts.append(("sensor", "poziom pyłu PM2.5", a, str(R.randint(2, 90))))
             if not out and R.random() < .2: s.facts.append(("binary_sensor", "okno", a, R.choice(["on", "off"])))
         for n in R.sample(LOCKS, R.choice([0, 1, 1, 2])):
             s.ents.append(Ent("lock", n))
@@ -222,20 +241,50 @@ class House:
             same = [o for o in s.ents if o.domain == e.domain and o is not e and (o.head == e.head or {o.head, e.head} <= {"światło", "oświetlenie"} or o.head[:5] == e.head[:5])]
             e.unique = not same and not e.mod
             e.same = same
-        s.rows = [dict(entity_id=e.eid, name=e.name, state=e.state, attributes=e.attrs, area=e.area) for e in s.ents]
+        for e in s.ents:
+            if e.domain not in ("vacuum", "climate", "todo", "scene") and R.random() < .03: e.state, e.attrs = "unavailable", []
+        s.with_aliases = R.random() < .5
+        if s.with_aliases: s.add_aliases()
+        s.rows = [dict(entity_id=e.eid, name=e.name, state=e.state, attributes=e.attrs, area=e.area, more=e.aliases) for e in s.ents]
         for d, w, a, v in s.facts:
-            nm = f"{cap(w)} {a[1]}" if R.random() < .6 else f"{a[0]} {w}"
-            s.rows.append(dict(entity_id=f"{d}.{slug(nm)}", name=nm, state=v, attributes=[], area=a))
+            nm = f"{cap(w)} {a[1]}" if R.random() < .6 else f"{a[0]} {w}"; more = []
+            if s.with_aliases and w in FACT_EN and a[0] in EN_ROOMS and R.random() < .5: more, nm = [nm], f"{EN_ROOMS[a[0]]} {R.choice(['', 'sensor ', 'Air Quality '])}{FACT_EN[w]}"
+            s.rows.append(dict(entity_id=f"{d}.{slug(nm)}", name=nm, state=v + UNITS.get(w, ""), attributes=[], area=a, more=more))
         R.shuffle(s.rows)
+        # home-llm lists every alias as a row of its own, right after the device
+        s.rows = [{**{k: v for k, v in r.items() if k != "more"}, "name": n} for r in s.rows for n in [r["name"]] + r["more"]]
         for r in s.rows:
             a = r.pop("area"); on = s.has_areas and a
             r["area_id"] = slug(a[0]) if on else None; r["area_name"] = a[0] if on else None
         d = dt.date(2025, 1, 1) + dt.timedelta(days=R.randint(0, 1400)); s.now = dt.datetime(d.year, d.month, d.day, R.randint(0, 23), R.randint(0, 59))
-        s.timers = R.random() < .4
+        s.timers = R.random() < .4; s.here = R.choice(s.areas) if s.has_areas and R.random() < .25 else None; s.floor = R.choice(["Parter", "Piętro", "1. piętro", "Ground floor", "Dół", "Góra"]) if s.here and R.random() < .3 else None
+    def add_aliases(s):
+        """What people add in Home Assistant so that devices with technical or English names can be spoken to."""
+        taken = {}
+        for e in s.ents: taken.setdefault(e.name.lower(), []).append(e)
+        for e in s.ents:
+            if e.domain in ("todo", "scene") or R.random() < .3: continue
+            if R.random() < .5 and s.has_areas and e.area:
+                n = english_name(e)
+                if n and n.lower() not in taken: taken.pop(e.name.lower(), 0); taken[n.lower()] = [e]; e.name = n
+            for n in R.sample(alias_forms(e), min(len(alias_forms(e)), R.choice([1, 1, 2, 2, 3, 4]))):
+                other = [o for o in taken.get(n.lower(), []) if o is e or not (s.has_areas and o.area and e.area and o.area is not e.area)]
+                if other or n.lower() in GENERIC and len(s.of("light")) > 1: continue
+                taken.setdefault(n.lower(), []).append(e); e.aliases.append(n)
+    def called(s, e, utterance):
+        """Which of its names a device is called by: the one closest to what was said, the main name on a tie."""
+        said = (e.said or utterance or "").lower(); stems = {w[:4] for w in re.findall(r"\w+", said)}
+        def score(n): w = {x[:4] for x in re.findall(r"\w+", n.lower())}; return (n.lower() == said, len(w & stems) - .3 * len(w - stems))
+        best = max([e.name] + e.aliases, key=score)
+        return e.called if e.called and score(best)[1] <= 0 else best
     def prompt(s):
         n = s.now
         date = f"Aktualna godzina i data to {n:%H:%M} w {DAYS_ACC[n.weekday()]}, {n.day} {MONTHS[n.month - 1]} {n.year}."
-        return PROMPT.render(persona=PERSONA, devices=s.rows, date=date)
+        return PROMPT.render(persona=PERSONA, devices=s.rows, date=date, room=s.room_line())
+    def room_line(s):
+        """Home Assistant's own sentence about the room of the voice device; see README for how to pass it on."""
+        floor = f" (floor {s.floor})" if getattr(s, "floor", None) else ""
+        return f"You are in area {s.here[0]}{floor} and all generic commands like 'turn on the lights' should target this area." if getattr(s, "here", None) else ""
     def tools(s):
         doms = {r["entity_id"].split(".")[0] for r in s.rows}; out = []
         bare = R.random() < .2      # older Home Assistant versions do not prefix tool names
@@ -255,8 +304,18 @@ class House:
     def target(s, e, **k):
         """Arguments that make Home Assistant match exactly this entity."""
         a = {"name": e.name}
-        if sum(o.name.lower() == e.name.lower() for o in s.ents) > 1: a["area"] = e.area[0]
+        if s.shared(e.name): a["area"] = e.area[0]
         return {**a, **k}
+    def shared(s, name): return sum(name.lower() in [x.lower() for x in [o.name] + o.aliases] for o in s.ents) > 1
+    def rename(s, u, calls):
+        """Use the alias the user said, as the tool call must repeat a name from the list."""
+        out = []
+        for n, a, L in calls:
+            if len(L) == 1 and "name" in a and L[0].aliases:
+                e = L[0]; e.called = s.called(e, u); a = {k: v for k, v in a.items() if k != "area"}; a["name"] = e.called
+                if s.shared(e.called): a = {"name": e.called, "area": e.area[0], **{k: v for k, v in a.items() if k != "name"}}
+            out.append((n, a, L))
+        return out
 
 class Skip(Exception): pass
 def pct(n):
@@ -435,6 +494,7 @@ def a_status(h):
         d, w, a, v = R.choice(h.facts); l = a[1]
         if w == "temperatura": return T(["jaka jest temperatura {l}?", "ile jest stopni {l}?", "jaka temperatura {l}?", "ile stopni jest {l}?", "podaj temperaturę {l}"], l=l), [], f"{cap(l)} jest {v.removesuffix('.0').replace('.', ',')}°C."
         if w == "wilgotność": return T(["jaka jest wilgotność {l}?", "ile wynosi wilgotność {l}?", "podaj wilgotność {l}"], l=l), [], f"Wilgotność {l} wynosi {v}%."
+        if w.startswith("poziom"): x = w[7:]; return T(["jaki jest {w} {l}?", "ile wynosi {w} {l}?", "sprawdź {w} {l}"] + (["jakie jest powietrze {l}?", "jaki jest smog {l}?"] if "PM" in w else []), w=w, l=l), [], f"{cap(w)} {l} wynosi {v}{UNITS[w]}."
         return T(["czy okno {l} jest otwarte?", "czy okno {l} jest zamknięte?", "sprawdź okno {l}"], l=l), [], f"Okno {l} jest {'otwarte' if v == 'on' else 'zamknięte'}."
     if r < .5:
         n = h.now
@@ -447,6 +507,7 @@ def a_status(h):
     if e.domain == "vacuum":
         s = {"docked": "jest w bazie", "cleaning": "sprząta", "returning": "wraca do bazy", "idle": "jest bezczynny", "paused": "jest wstrzymany"}[e.state]
         return T(["co robi {n}?", "czy {n} skończył?", "gdzie jest {n}?", "jaki jest stan {g}?"], n=n, g=e.ref("gen")), [], f"{cap(n)} {s}."
+    if e.state == "unavailable": return T(["czy {n} {j} {ask}?", "sprawdź, czy {n} {j} {ask}"], n=n, j=j, ask="włączon" + p if e.domain not in ("cover", "lock") else "otwart" + p), [], f"{e.spoken()}: urządzenie jest niedostępne."
     if e.state not in STATE_PL: raise Skip
     stem = STATE_PL[e.state][0]; opts = {"cover": ["otwart", "zamknięt"], "lock": ["zablokowan", "odblokowan"]}.get(e.domain, ["włączon", "wyłączon"])
     br = next((x for x in e.attrs if x.endswith("%")), None)
@@ -471,6 +532,7 @@ def a_missing(h):
     u = say([R.choice(v)], e.ref())
     return u, [], R.choice(["Nie widzę takiego urządzenia: {n}.", "Nie mam na liście takiego urządzenia: {n}.", "Nie znajduję takiego urządzenia: {n}."]).format(n=e.noun["nom"] + (" " + e.area[1] if e.area else ""))
 def a_ambiguous(h):
+    if h.here: raise Skip          # the room line settles it
     c = [e for e in h.of("light", "cover", "media_player", "fan") if e.area and not e.mod and " " not in e.noun["nom"] and e.head not in ("światło", "oświetlenie")]
     g = {}
     for e in c: g.setdefault(e.noun["nom"], []).append(e)
@@ -481,6 +543,26 @@ def a_ambiguous(h):
     locs = [x.area[1] for x in v]; verb = R.choice(verbs)
     h.pending = (v, "HassTurnOn" if verb in L_ON + ON + C_OPEN.get(e.head[:3], []) else "HassTurnOff")
     return say([verb], e.noun["acc"]), [], f"{cap(KTORY[e.noun['g']])} {e.noun['acc']}: {', '.join(locs[:-1])} czy {locs[-1]}?"
+def a_which(h):
+    """'zgaś światło' without a room: use the room of the voice device if the prompt names it, otherwise ask."""
+    d = R.choice(["light", "light", "light", "cover"]); L = [e for e in h.of(d) if e.area and e.head not in ("brama", "markiza")]; areas = [a for a in h.areas if any(e.area is a for e in L)]
+    if d == "light": x = R.choice(["światło", "światło", "światło", "światła"]); on = R.random() < .45; v = L_ON if on else L_OFF
+    else:
+        on = R.random() < .5; w = R.choice(["roletę", "rolety"]); L = [e for e in L if e.head[:3] == "rol"]; areas = [a for a in areas if any(e.area is a for e in L)]; x = w; v = (C_OPEN if on else C_CLOSE)["rol"]
+    if len(areas) < 2 or any(n.lower() == x for e in h.ents for n in [e.name] + e.aliases): raise Skip
+    def do(a):
+        M = [e for e in L if e.area is a]; what = "Światła" if d == "light" else "Rolety"
+        ans = f"{what} {a[1]} {('włączone' if on else 'wyłączone') if d == 'light' else 'otwarte' if on else 'zamknięte'}."
+        if h.has_areas and len([e for e in h.of(d) if e.area is a]) == len(M): return [("HassTurnOn" if on else "HassTurnOff", {"area": a[0], "domain": [d]}, M)], ans
+        if len(M) != 1: raise Skip
+        M[0].say_area = True; M[0].said = x + " " + a[1]
+        return [("HassTurnOn" if on else "HassTurnOff", h.target(M[0]), M)], ans
+    u = say(v, x); h.answer = None
+    if h.here:
+        if h.here not in areas: raise Skip
+        c, ans = do(h.here); return u, c, ans
+    h.answer = (R.choice(areas), do); names = [a[1] for a in areas]
+    return u, [], f"W którym pokoju: {', '.join(names[:-1])} czy {names[-1]}?" if len(names) < 5 else "W którym pokoju?"
 def a_scene(h):
     c = h.of("scene")
     if not c: raise Skip
@@ -510,6 +592,9 @@ def a_negated(h):
 def a_unsupported(h):
     if not h.timers and R.random() < .4:
         return T(["ustaw minutnik na {d}", "nastaw minutnik na {d}", "ustaw timer na {d}", "minutnik na {d}"], d=dur()[0]), [], "Nie mogę ustawić minutnika na tym urządzeniu."
+    if h.of("media_player") and R.random() < .35:
+        e = pick(h, "media_player"); l = e.ref("loc"); app = R.choice(["youtube", "netflixie", "spotify", "hbo"]); song = R.choice(SONGS)
+        return T(["włącz coś na {a} na {l}", "puść {s} na {l}", "włącz {s} na {a}", "puść jakąś muzykę na {l}", "odpal {a} na {l}", "znajdź {s} na {a}"], a=app, l=l, s=song), [], "Nie mogę wybierać filmów ani muzyki, mogę tylko sterować odtwarzaczem."
     if h.of("climate") and R.random() < .6:
         e = pick(h, "climate"); return T(["przełącz {x} w tryb eko", "ustaw {x} na tryb chłodzenia", "zmień tryb {g} na automatyczny", "ustaw {x} w tryb nocny"], x=e.ref(), g=e.ref("gen")), [], "Nie mogę zmienić trybu, mogę tylko ustawić temperaturę albo włączyć i wyłączyć urządzenie."
     e = pick(h, "light", "switch", "cover")
@@ -520,7 +605,7 @@ CHAT = [(["dziękuję", "dzięki", "super, dzięki"], "Nie ma za co."), (["kim j
 def a_chat(h): q, a = R.choice(CHAT); return Pool.pick(q), [], a
 
 ACTIONS = [(a_light, 15), (a_onoff, 12), (a_bright, 9), (a_color, 8), (a_cover, 8), (a_coverpos, 5), (a_lock, 6), (a_fan, 4), (a_climate, 8), (a_media, 12),
-           (a_vacuum, 8), (a_todo, 7), (a_area, 13), (a_timer, 16), (a_status, 11), (a_missing, 7), (a_ambiguous, 2), (a_chat, 2),
+           (a_vacuum, 8), (a_todo, 7), (a_area, 13), (a_timer, 16), (a_status, 11), (a_missing, 7), (a_ambiguous, 2), (a_which, 7), (a_chat, 2),
            (a_scene, 6), (a_delay, 6), (a_negated, 2), (a_unsupported, 3)]
 SIMPLE = [(a_light, 5), (a_onoff, 4), (a_cover, 4), (a_lock, 2), (a_climate, 2), (a_bright, 2), (a_area, 2)]
 PRON = {"m": "go", "f": "ją", "n": "je", "p": "je"}
@@ -560,7 +645,12 @@ def multi(h):
 def conversation(h):
     """Two user turns: an answered question, a follow-up on the same device, or an unrelated new command."""
     r = R.random()
-    if r < .35:
+    if r < .2:
+        first = a_which(h)
+        if not h.answer: raise Skip
+        a, do = h.answer; c, ans = do(a)
+        return "clarify", [first, (T(["{l}", "{l}", "{n}", "{l} poproszę", "no {l}", "chodzi o {x}"], l=a[1], n=a[0].lower(), x=a[3]), c, ans)]
+    if r < .4:
         first = a_ambiguous(h); v, tool = h.pending; e = R.choice(v); e.say_area = True; loc = e.area[1]
         ten = {"m": "ten", "f": "ta", "n": "to", "p": "te"}[e.noun["g"]]; u = T(["{l}", "{l}", "{t} {l}", "{l} poproszę", "chodzi o {x}", "{x}"], l=loc, t=ten, x=e.ref())
         stem = ("otwart" if tool == "HassTurnOn" else "zamknięt") if e.domain == "cover" else ("włączon" if tool == "HassTurnOn" else "wyłączon")
@@ -573,7 +663,7 @@ def conversation(h):
         if t == "HassLightSet": on = False
         v = (("otwórz", "otwart") if on else ("zamknij", "zamknięt")) if e.domain == "cover" else (("włącz", "włączon") if on else ("wyłącz", "wyłączon"))
         return "followup", [first, (T(["a teraz {v}", "{v} {z}", "jednak {v}", "jednak {z} {v}", "{v} {z} z powrotem", "dobra, {v} {z}"], v=v[0], z=p), [("HassTurnOn" if on else "HassTurnOff", h.target(e), [e])], done(e, v[1]))]
-    pool = R.choices(*zip(*[x for x in ACTIONS if x[0] is not a_ambiguous]), k=2); return "newtopic", [pool[0](h), pool[1](h)]
+    pool = R.choices(*zip(*[x for x in ACTIONS if x[0] not in (a_ambiguous, a_which)]), k=2); return "newtopic", [pool[0](h), pool[1](h)]
 
 ERRORS = [("HomeAssistantError", "Failed to perform the action {t}: device did not respond"), ("TimeoutError", ""), ("MatchFailedError", "<MatchFailedError result=MatchTargetsResult(is_match=False)>"),
           ("HomeAssistantError", "Entity is not available"), ("ServiceValidationError", "The device is offline")]
@@ -604,7 +694,7 @@ def result_messages(h, calls, fail):
 def example():
     while True:
         h = House()
-        if len(h.rows) < 3 or len(h.rows) > 40: continue
+        if len(h.rows) < 3 or len(h.rows) > 100: continue
         tools = h.tools(); Pool.used_unseen = False; fail = None
         try:
             q = R.random()
@@ -616,6 +706,7 @@ def example():
                 if t[1] and R.random() < .06:
                     fail = R.choice(ERRORS); kind = "error"; t = (t[0], t[1], R.choice(FAILED))
                 turns = [t]
+            turns = [(u, h.rename(u, c), a) for u, c, a in turns]
         except Skip: continue
         if Pool.mode == "unseen" and not Pool.used_unseen: continue
         break

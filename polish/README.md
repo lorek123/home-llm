@@ -37,4 +37,16 @@ sha256sum -c SHA256SUMS
 5. **Convert:** replace the checkpoint's chat template with `chat_template.inference.jinja`, then run llama.cpp's `convert_hf_to_gguf.py`.
 6. **Score** every test file again.
 
+## Telling the model which room it is in
+Without this, "zgaś światło" can only be answered with "w którym pokoju?". Home Assistant already describes the room of the voice device, and home-llm offers that text to its prompt template. In the integration's system prompt, add this right before the line with the current date and time:
+
+```jinja
+{%- set room = llm_api_instructions | regex_findall('You are in area .*? should target this area[.]') %}
+{%- if room %}
+{{ room[0] }}
+{%- endif %}
+```
+
+Keep a line break after the last `{%- endif %}`. The voice device must be assigned to an area. The sentence stays in English, as in the training data. I tested the template in Home Assistant 2026.12.3, but not with a live voice device.
+
 Locks: `HassTurnOn` locks and `HassTurnOff` unlocks. That is Home Assistant's own definition.

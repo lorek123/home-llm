@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Turn your own home and commands into a test set: home/home.json + home/cases.jsonl -> out/pl_home.jsonl
 
-home.json     {"language": "pl", "timers": false, "devices": [
+home.json     {"language": "pl", "timers": false, "voice_area": null, "devices": [
                 {"entity_id": "light.salon", "name": "Lampa w salonie", "area": "Salon", "state": "on", "attributes": ["40%"]}]}
+              An alias is one more line with the same entity_id. "voice_area" is the room of the voice device, if the
+              prompt template passes it on (see README).
 cases.jsonl   {"say": "zgas lampe w salonie", "calls": [{"tool": "HassTurnOff", "args": {"name": "Lampa w salonie"}}], "source": "real"}
               "calls": [] means the right answer is no call. "source" is "real" (someone said it) or "draft".
 
@@ -40,7 +42,7 @@ def main():
     home = json.load(open("home/home.json", encoding="utf8")); dev = home["devices"]; lang = home.get("language", "pl")
     if lang == "en": import generate_english
     import generate_polish as g
-    h = g.House.__new__(g.House); h.timers = home.get("timers", False); h.now = datetime.datetime(2026, 12, 23, 18, 5)
+    h = g.House.__new__(g.House); h.timers = home.get("timers", False); h.here = (home["voice_area"],) if home.get("voice_area") else None; h.now = datetime.datetime(2026, 12, 23, 18, 5)
     h.rows = [dict(entity_id=d["entity_id"], name=d["name"], state=str(d["state"]), attributes=d.get("attributes", []), area_id=g.slug(d["area"]) if d.get("area") else None, area_name=d.get("area") or None) for d in dev]
     h.ents = [type("E", (), {"domain": "todo", "name": d["name"]}) for d in dev if d["entity_id"].startswith("todo.")]
     while True:

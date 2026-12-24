@@ -13,7 +13,7 @@ Salon|light.wled_tv|LED za telewizorem|off
 Salon|cover.salon_rolety|Rolety|open
 Salon|media_player.lg_c9|LG C9|playing;Bluey;vol=22
 Salon|climate.salon|Tado Salon|heat;21 C
-Salon|sensor.salon_temperatura|Temperatura w salonie|22.3
+Salon|sensor.salon_temperatura|Temperatura w salonie|22.3 °C
 Kuchnia|light.kuchnia_blat|Blat|off
 Kuchnia|light.kuchnia_sufit|Sufit kuchnia|on;100%
 Kuchnia|switch.ekspres|Ekspres|off

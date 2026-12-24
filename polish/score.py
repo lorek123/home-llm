@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact tool-call accuracy against an OpenAI-compatible server (llama-server --jinja -m model.gguf -c 16384).
+"""Tool-call accuracy against an OpenAI-compatible server (llama-server --jinja -m model.gguf -c 16384).
 
     python3 score.py out/pl_hand.jsonl --url http://localhost:8080 [--limit 200] [--show]
 
@@ -7,9 +7,20 @@ Only the last user turn of each example is scored; earlier turns are sent as his
 """
 import argparse, collections, json, os, re, urllib.request
 STOP = ["<start_function_response>", "<end_of_turn>"]     # llama.cpp may not treat the first one as end of generation
-def norm(name, args):
+DOMAIN = {"HassLightSet": "light", "HassClimateSetTemperature": "climate", "HassFanSetSpeed": "fan", "HassSetPosition": "cover", "HassStopMoving": "cover",
+          "HassVacuumStart": "vacuum", "HassVacuumReturnToBase": "vacuum", "HassVacuumCleanArea": "vacuum"}
+def house(prompt):
+    """[(entity_id, name, area)] from the system prompt. An alias is another row with the same entity_id."""
+    out, area = [], None
+    for l in prompt.splitlines():
+        if l.startswith("## "): area = l.split(": ", 1)[1].lower()
+        elif m := re.match(r"^(\w+\.\w+) '(.*)' = ", l): out.append((m[1], m[2].lower(), area))
+    return out
+def words(s): return tuple(sorted(w[:5] for w in re.findall(r"\w+", s.lower())))
+def norm(name, args, rows):
+    """Compare what a call does, not how it is written: names, aliases and areas become the set of devices they reach."""
     if isinstance(args, str): args = json.loads(args or "{}")
-    a = {}
+    tool = name.split("__")[-1]; a = {}
     for k, v in args.items():
         if isinstance(v, str):
             try: v = float(v.replace(",", "."))
@@ -17,8 +28,14 @@ def norm(name, args):
         elif isinstance(v, (int, float)): v = float(v)
         elif isinstance(v, list): v = tuple(sorted(str(x).lower() for x in v))
         a[k] = v
-    if "name" in a: a.pop("domain", None)        # redundant next to a name
-    return name.split("__")[-1], tuple(sorted(a.items(), key=str))
+    if tool == "schedule_command": a["command"] = words(str(a.get("command", "")))
+    elif {"name", "area", "domain"} & set(a) and "Timer" not in tool:
+        dom = a.get("domain") or DOMAIN.get(tool) or ("media_player" if "Media" in tool or "Volume" in tool else "todo" if "List" in tool else ()); dom = (dom,) if isinstance(dom, str) else dom
+        hit = {e for e, n, r in rows if ("name" not in a or n == str(a["name"])) and ("area" not in a or r == a["area"]) and (not dom or e.split(".")[0] in dom)}
+        if hit and tool != "HassVacuumCleanArea":
+            for k in ("name", "area", "domain"): a.pop(k, None)
+            a["devices"] = tuple(sorted(hit))
+    return tool, tuple(sorted(a.items(), key=str))
 def parse_raw(text):
     """Calls left in the text, for servers without a FunctionGemma parser."""
     out = []
@@ -48,8 +65,8 @@ def main():
     for i, l in enumerate(open(a.file, encoding="utf8")):
         if a.limit and i >= a.limit: break
         x = json.loads(l); M = x["messages"]; u = max(k for k, m in enumerate(M) if m["role"] == "user")
-        want = sorted((norm(*t) for t in calls(M[u + 1])), key=str); m = ask(a.url, a.model, M[:u + 1], json.loads(x["tools"]))
-        try: got = sorted((norm(*t) for t in calls(m) or parse_raw(m.get("content"))), key=str)
+        rows = house(M[0]["content"]); want = sorted((norm(*t, rows) for t in calls(M[u + 1])), key=str); m = ask(a.url, a.model, M[:u + 1], json.loads(x["tools"]))
+        try: got = sorted((norm(*t, rows) for t in calls(m) or parse_raw(m.get("content"))), key=str)
         except Exception as e: got = [("unparsable", str(e))]
         k = kinds[i] if kinds else ("call" if want else "no call")
         for key in (k, "TOTAL"): c[key]["n"] += 1; c[key]["exact"] += got == want; c[key]["tool"] += [g[0] for g in got] == [w[0] for w in want]
