@@ -77,8 +77,11 @@ COVERS = [
 ]
 COVER_MODS = ["po lewej", "po prawej", "przy balkonie", "nad zlewem", "od strony ulicy", "od strony ogrodu"]
 MARKIZA = N("markiza", "markizy", "markizę", "markizie", "f")
-GATES = {"Garaż": N("brama garażowa", "bramy garażowej", "bramę garażową", "bramie garażowej", "f"),
-         "Podjazd": N("brama wjazdowa", "bramy wjazdowej", "bramę wjazdową", "bramie wjazdowej", "f")}
+# Covers, not locks: "zamknij" is HassTurnOff here and HassTurnOn on a lock
+GATES = {"Garaż": [N("brama garażowa", "bramy garażowej", "bramę garażową", "bramie garażowej", "f"), N("drzwi garażowe", "drzwi garażowych", "drzwi garażowe", "drzwiach garażowych", "p"),
+                   N("drzwi do garażu", "drzwi do garażu", "drzwi do garażu", "drzwiach do garażu", "p"), N("wrota garażowe", "wrót garażowych", "wrota garażowe", "wrotach garażowych", "p")],
+         "Podjazd": [N("brama wjazdowa", "bramy wjazdowej", "bramę wjazdową", "bramie wjazdowej", "f"), N("brama przesuwna", "bramy przesuwnej", "bramę przesuwną", "bramie przesuwnej", "f")]}
+GATE_HEADS = ("brama", "drzwi", "wrota")
 _any = None
 _kit = {"Duży pokój", "Kuchnia", "Jadalnia", "Salon", "Biuro", "Pokój dzienny"}
 _util = {"Łazienka", "Pralnia", "Kotłownia", "Piwnica", "Garaż", "Duża łazienka", "Mała łazienka"}
@@ -188,7 +191,7 @@ EN_ROOMS = {"Salon": "Living room", "Kuchnia": "Kitchen", "Sypialnia": "Bedroom"
 EN_NOUNS = {"światło": "light", "oświetlenie": "lights", "lampa": "lamp", "lampka nocna": "bedside lamp", "lampa stojąca": "floor lamp", "żyrandol": "chandelier",
             "taśma LED": "LED strip", "światło sufitowe": "ceiling light", "roleta": "blind", "rolety": "blinds", "zasłony": "curtains", "gniazdko": "plug",
             "telewizor": "TV", "głośnik": "speaker", "wentylator": "fan", "wentylator sufitowy": "ceiling fan", "termostat": "thermostat", "grzejnik": "radiator",
-            "klimatyzacja": "AC", "czajnik": "kettle", "ekspres do kawy": "coffee machine", "brama garażowa": "door", "światło główne": "ceiling light", "kinkiet": "wall light", "lampka": "small lamp", "lampa wisząca": "pendant light",
+            "klimatyzacja": "AC", "czajnik": "kettle", "ekspres do kawy": "coffee machine", "brama garażowa": "door", "drzwi garażowe": "door", "drzwi do garażu": "door", "światło główne": "ceiling light", "kinkiet": "wall light", "lampka": "small lamp", "lampa wisząca": "pendant light",
             "żaluzje": "shutters", "oczyszczacz powietrza": "air purifier", "nawilżacz": "humidifier", "pralka": "washing machine", "zmywarka": "dishwasher", "soundbar": "soundbar",
             "listwa zasilająca": "power strip", "okap": "hood", "radio": "radio", "klimatyzator": "air conditioner", "wiatrak": "fan"}
 # Words that never occur in training. Used only for pl_test_newwords.jsonl

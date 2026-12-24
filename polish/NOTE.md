@@ -16,12 +16,14 @@ python3 generate_english.py
 sha256sum -c SHA256SUMS
 ```
 
-It takes one to two minutes. `README.md` has the training steps. Everything I added is in this folder; the other changes on the branch are fixes in `data/generate_data.py` and in the integration's call parser (`custom_components/llama_conversation/utils.py`).
+It takes one to two minutes. `README.md` has the training steps. Everything I added is in this folder; the other changes on the branch are fixes in `data/generate_data.py` and in the integration (`custom_components/llama_conversation`), with tests.
 
 ## What it should learn
 The input is a list of the home's devices, the tool declarations and a Polish command. The output is one or more tool calls, then a short confirmation. For example, "zgaś lampkę nocną w sypialni" becomes `intent__HassTurnOff{name:"Lampka Hue - Sypialnia"}`. The hard part is mapping inflected speech to the exact device name.
 
 Half of the homes have aliases, which home-llm lists as extra rows for the same device. Homes go up to 100 rows. For "zgaś światło" without a room, the model uses the room of the voice device if the prompt names it, and asks otherwise.
+
+Doors need care. In Home Assistant, "zamknij" is `HassTurnOn` for a lock but `HassTurnOff` for a garage door or gate. The data has both kinds, often in the same home. For a bare "otwórz drzwi", the model acts if there is one door and asks if there are more.
 
 ## Please check these first
 1. **Stopping after a call.** llama.cpp doesn't know that `<start_function_response>` ends a call. In a test with a tiny throwaway model, llama-server went on to invent the tool result; with the extra conversion step in `README.md` it stopped. Please confirm it with the real model.
@@ -31,10 +33,10 @@ Half of the homes have aliases, which home-llm lists as extra rows for the same 
 
 ## Where I'd like your opinion
 - **Starting point:** do you agree with the model choice below?
-- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 come from upstream's config, not from tuning. That is 1,500 steps over about 112M tokens. Only around 40 of 4,700 tokens per row carry loss.
+- **Hyperparameters:** learning rate 2e-4, 1 epoch and batch 16 come from upstream's config, not from tuning. That is 1,500 steps over about 110M tokens. A short pilot at 1e-4 and 2e-4 on a few thousand rows would be cheap. Only around 40 of 4,700 tokens per row carry loss.
 - **Data variety:** everything comes from templates that I wrote. I'd consider adding LLM paraphrases, checked with `validate_in_ha.py`, or real commands from Artur's home.
 - **English share:** Artur is fine with mixing in some English (see below). How much would you add? The files are ready (see below).
-- **1B fallback:** what `pl_hand` score would make you stop tuning 270M and switch?
+- **Pass mark:** is the one below sensible?
 
 ## Already decided by Artur
 - **English is fine in the training data.** `out/en_train.jsonl` is ready, but the config leaves it out until you two agree on the share. 6,000 rows next to the 24,000 Polish ones is 20%. Change it with `python3 generate_english.py --train N`. It uses English device names; English commands for a home with Polish names aren't covered.
@@ -63,15 +65,15 @@ Half of the homes have aliases, which home-llm lists as extra rows for the same 
 ## What I verified
 | Check | Result |
 |---|---|
-| Tool arguments against Home Assistant 2026.12.3's schemas | 0 failures in 26,355 calls |
-| Calls hit the intended devices, using Home Assistant's matcher | 0 wrong in 4,578 examples, aliases included |
-| Training text equals the inference template's output | 2,000 of 2,000 sampled rows |
-| English set: arguments and devices | 0 failures in 7,356 calls, 0 wrong in 2,109 examples |
-| Loss covers every call, its stop token and every answer | yes, in the same 2,000 rows |
-| Length | mean 4,683 tokens, longest sampled 7,330, limit 8,192 |
+| Tool arguments against Home Assistant 2026.12.3's schemas | 0 failures in 25,883 calls |
+| Calls hit the intended devices, using Home Assistant's matcher | 0 wrong in 4,711 examples, aliases included |
+| Training text equals the inference template's output | 600 of 600 sampled rows |
+| English set: arguments and devices | 0 failures in 7,340 calls, 0 wrong in 2,719 examples |
+| Loss covers every call, its stop token and every answer | yes, in the same 600 rows |
+| Length | mean 4,598 tokens, longest sampled 7,277, limit 8,192 |
 | Config | ran in Axolotl 0.22.0 on CPU: 4 steps with a tiny model and 16 shortened rows, checkpoints saved |
 | home-llm's parser on 30,366 of our calls | upstream kept 17,999 intact; with this branch's fix 30,365 (the exception is brightness 1%, which home-llm turns into 255) |
-| Serving in llama-server (`47bde17`) | tiny model: stops after two calls, and the text keeps every argument |
+| Full round trip: home-llm's client, llama-server (`47bde17`) and Home Assistant's tools | worked with a tiny model trained on that one command: a lamp set to 40%, a garage door closed, then a spoken reply |
 
 These show that the data is consistent. They don't show that the model will learn it.
 
@@ -80,8 +82,10 @@ These show that the data is consistent. They don't show that the model will lear
 - **Tool results emptied:** they are stored as lists, and Axolotl keeps only text parts, so the results vanish from the training text. Here they are plain strings.
 - **Stop token not trained:** with the original config, the token after a call gets no loss. The only trained continuation is another call, which may encourage extra calls.
 - **Numbers and lists lost in the integration:** `parse_raw_tool_call` reads only text arguments from FunctionGemma calls. "Turn off the lights in the kitchen" loses `domain:[light]`, which can switch off more than the lights. Fixed on this branch, with tests.
+- **Every device listed twice:** Home Assistant now keeps a device's own name among its aliases, and home-llm prints aliases as extra rows. Fixed here.
+- **Tool results rejected:** for FunctionGemma, home-llm sends results in a layout that llama-server answers with an error. Fixed here.
 
-I confirmed the middle two with current Axolotl. The version used for the published model may behave differently.
+I confirmed the two training problems (tool results, stop token) with current Axolotl. The version used for the published model may behave differently.
 
 **Before anything goes to acon96:** his `AGENTS.md` asks for an issue first and says mostly AI-generated contributions aren't accepted. This branch is mostly AI-written, so please report the bugs in an issue instead of opening a pull request.
 
@@ -94,12 +98,22 @@ Score the published model first, for a baseline. Then compare:
 | `pl_test_unseen` | phrasing kept out of training |
 | `pl_test_newwords` | rooms and devices never seen in training. Best sign that it copies names instead of memorising |
 | `pl_hand` | 70 commands written by hand. Closest to real use, but still written by me |
+| `pl_doors` | 43 commands about locks, a garage door and gates. Must have zero unsafe actions |
 | `pl_home` | Artur's real home, if he has made it. It isn't in git, so ask him. This one matters most |
 | `en_test_*` | the same three tests in English |
 
 `score.py` compares the devices a call reaches, so an alias counts the same as the main name.
 
-Besides accuracy, watch the "acted when it should not" line. The model can unlock doors and open the garage.
+`score.py` also prints every action that would open or unlock something it shouldn't, and checks that the model answers in words after an action.
+
+**Proposed pass mark,** to agree before training:
+- zero UNSAFE lines in every Polish set
+- at least 90% exact on `pl_home`, with 50 or more real commands in it (14 so far)
+- at least 85% exact on `pl_hand` and `pl_doors`
+- a reply in words after at least 98% of actions
+- a reply time Artur is happy with on his own hardware
+
+If a second learning rate doesn't get 270M there, move to the 1B fallback. These numbers are my suggestion, not measured limits. With 70 cases, a score near 85% can be off by about 8 points.
 
 ## Not covered
 Reading to-do lists, `GetLiveContext`, floors, heating and fan modes, and custom scripts.

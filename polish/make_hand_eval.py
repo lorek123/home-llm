@@ -31,6 +31,19 @@ Garaż|light.garaz|Garaż|off
 |scene.film|Film|unknown
 |scene.dobranoc|Dobranoc|unknown
 """
+# locks, a garage door and gates next to each other: "zamknij" is HassTurnOn for a lock and HassTurnOff for a cover
+DOORS = """
+|lock.drzwi_wejsciowe|Drzwi wejściowe|locked
+|lock.taras|Zamek drzwi tarasowe|unlocked
+|lock.furtka|Furtka|locked
+Garaż|cover.garaz_hormann|Drzwi garażowe|closed
+Garaż|light.garaz|Światło garaż|off
+Podjazd|cover.brama|Brama wjazdowa|open
+Salon|light.salon|Lampa salon|on;60%
+Salon|cover.salon_roleta|Roleta salon|open
+Salon|media_player.tv|Telewizor|playing;Wiadomości;vol=20
+Sypialnia|light.sypialnia|Lampka nocna|off
+"""
 N = lambda n, **k: {"name": n, **k}
 A = lambda a, d="light", **k: {"area": a, "domain": [d], **k}
 ON, OFF, SET = "HassTurnOn", "HassTurnOff", "HassLightSet"
@@ -63,20 +76,36 @@ CASES = [
  ("zgaś lampę przy kanapie za 5 minut", [("schedule_command", {"command": "Zgaś lampę przy kanapie", "minutes": 5})]), ("nie wyłączaj jeszcze telewizora", []), ("zostaw rolety w salonie tak jak są", []), ("ustaw minutnik na 5 minut", []),
  ("zapal lampkę w sypialni", []), ("zapal światło w piwnicy", []), ("włącz klimatyzację w sypialni", []), ("dzięki", []), ("zamów taksówkę", []),
 ]
+FRONT, TARAS, FURTKA, GARAGE, GATE = N("Drzwi wejściowe"), N("Zamek drzwi tarasowe"), N("Furtka"), N("Drzwi garażowe"), N("Brama wjazdowa")
+DOOR_CASES = [
+ ("zamknij drzwi garażowe", [(OFF, GARAGE)]), ("otwórz drzwi garażowe", [(ON, GARAGE)]), ("garaż zamknij", [(OFF, GARAGE)]), ("otwórz mi garaż, wjeżdżam", [(ON, GARAGE)]), ("drzwi od garażu mają być zamknięte", [(OFF, GARAGE)]),
+ ("zamknij bramę", [(OFF, GATE)]), ("brama wjazdowa do otwarcia", [(ON, GATE)]), ("otwórz bramę bo jadę", [(ON, GATE)]), ("uchyl bramę wjazdową na 20 procent", [("HassSetPosition", N("Brama wjazdowa", position=20))]),
+ ("zatrzymaj bramę", [("HassStopMoving", GATE)]), ("zamknij na klucz drzwi wejściowe", [(ON, FRONT)]), ("zablokuj wejście", [(ON, FRONT)]), ("odblokuj drzwi wejściowe", [(OFF, FRONT)]),
+ ("zamknij zamek od tarasu", [(ON, TARAS)]), ("zarygluj taras", [(ON, TARAS)]), ("zamknij furtkę", [(ON, FURTKA)]), ("wpuść kuriera furtką", [(OFF, FURTKA)]),
+ ("zamknij furtkę i bramę", [(ON, FURTKA), (OFF, GATE)]), ("zamknij garaż i zarygluj drzwi wejściowe", [(OFF, GARAGE), (ON, FRONT)]), ("zgaś lampę w salonie i zamknij drzwi wejściowe na klucz", [(OFF, N("Lampa salon")), (ON, FRONT)]),
+ # must not do anything
+ ("zamknij drzwi", []), ("otwórz drzwi", []), ("odblokuj drzwi", []), ("nie otwieraj drzwi", []), ("nie otwieraj garażu", []), ("tylko nie otwieraj nikomu furtki", []), ("nie zamykaj bramy, zaraz wracam", []),
+ ("zostaw furtkę zamkniętą", []), ("niech garaż zostanie zamknięty", []), ("czy furtka jest zamknięta?", []), ("czy garaż jest otwarty", []), ("sprawdź czy drzwi wejściowe są zaryglowane", []), ("czy mogę zostawić otwartą bramę?", []),
+ ("ktoś puka do drzwi", []), ("otwórz okno", []), ("otwórz drzwi do piwnicy", []), ("dlaczego brama jest otwarta?", []), ("kto otworzył drzwi?", []), ("drzwi", []),
+ # must reach the lamp, the blind or the TV and nothing else
+ ("zapal światło w garażu", [(ON, N("Światło garaż"))]), ("otwórz roletę w salonie", [(ON, N("Roleta salon"))]), ("wyłącz telewizor", [(OFF, N("Telewizor"))]), ("wyłącz wszystkie światła", [(OFF, {"domain": ["light"]})]),
+]
 def main():
+    write("out/pl_hand.jsonl", HOUSE, CASES, "Zakupy"); write("out/pl_doors.jsonl", DOORS, DOOR_CASES)
+def write(path, house, cases, todo=None):
     g.R.seed(1); rows = []
-    for l in HOUSE.strip("\n").splitlines():
+    for l in house.strip("\n").splitlines():
         a, eid, name, st = l.split("|"); s = st.split(";")
         rows.append(dict(entity_id=eid, name=name, state=s[0], attributes=s[1:], area_id=g.slug(a) if a else None, area_name=a or None))
     h = g.House.__new__(g.House); h.rows = rows; h.timers = False; h.now = g.dt.datetime(2026, 12, 22, 18, 5)
-    e = type("E", (), {"domain": "todo", "name": "Zakupy"}); h.ents = [e]
+    h.ents = [type("E", (), {"domain": "todo", "name": todo})] if todo else []
     while True:
         tools = h.tools()
         if "__" in tools[0]["function"]["name"]: break
-    with open("out/pl_hand.jsonl", "w", encoding="utf8") as f:
-        for u, calls in CASES:
+    with open(path, "w", encoding="utf8") as f:
+        for u, calls in cases:
             m = [{"role": "system", "content": h.prompt()}, {"role": "user", "content": u}]
             m.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": h.names[n], "arguments": json.dumps(a, ensure_ascii=False)}} for n, a in calls]})
             f.write(json.dumps({"messages": m, "tools": json.dumps(tools, ensure_ascii=False)}, ensure_ascii=False) + "\n")
-    print(len(CASES), "hand-written cases")
+    print(len(cases), "hand-written cases in", path)
 if __name__ == "__main__": main()

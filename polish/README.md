@@ -5,16 +5,16 @@ New here? Read `NOTE.md` first.
 |---|---|
 | `out/pl_train.jsonl` | 24,000 training examples |
 | `out/pl_val.jsonl` | 300 examples for eval loss during training |
-| `out/pl_test_*.jsonl`, `out/pl_hand.jsonl` | the four test sets described in `NOTE.md` |
+| `out/pl_test_*.jsonl`, `out/pl_hand.jsonl`, `out/pl_doors.jsonl` | the test sets described in `NOTE.md` |
 | `out/en_*.jsonl` | 6,000 English training examples, plus validation and tests |
 | `lexicon.py` | rooms, devices and their inflected forms. Add yours here |
 | `generate_polish.py`, `generate_english.py` | the generators. English builds on the Polish one |
-| `make_hand_eval.py` | the fixed home and hand-written commands. Replace them with your own |
+| `make_hand_eval.py` | two fixed homes with hand-written commands: everyday use, and doors and gates |
 | `make_home_eval.py` | turns your own home and commands into a test set, kept out of git |
 | `functiongemma-270m-pl.yml` | Axolotl config, including the training template |
 | `chat_template.inference.jinja` | template to ship with the model |
 | `check_masking.py` | shows which tokens get loss |
-| `score.py` | tool-call accuracy against a running llama-server |
+| `score.py` | accuracy, unsafe actions, replies after an action and speed, against a running llama-server |
 | `validate_in_ha.py` | checks calls with Home Assistant's own code |
 | `ha_tools.json` | 33 tools dumped from Home Assistant 2026.12.3 |
 | `SHA256SUMS` | checksums of the generated files |
@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ## Steps
-1. **Baseline:** `llama-server --jinja --special -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`.
+1. **Baseline, on the machine that will run it at home:** `llama-server --jinja --special --skip-chat-parsing -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`. It also prints reply times. If they are too long, expose fewer entities or tools and decide that before training.
 2. **Make it yours:** edit `lexicon.py` and `make_hand_eval.py`, then create the files again. The checksums will no longer match.
 3. **Check:** inside Axolotl 0.22.0 or newer, run `python check_masking.py functiongemma-270m-pl.yml out/pl_val.jsonl 200`.
 4. **Train:** copy `pl_train.jsonl` and `pl_val.jsonl` to `/workspace/data/datasets/`, then `axolotl train functiongemma-270m-pl.yml`.
@@ -40,16 +40,22 @@ sha256sum -c SHA256SUMS
 cp chat_template.inference.jinja CHECKPOINT/chat_template.jinja   # from this folder
 cp BASE_MODEL/tokenizer.model CHECKPOINT/                         # transformers 5 doesn't save it, the converter wants it
 python convert_hf_to_gguf.py CHECKPOINT --outfile raw.gguf --outtype f16
-python gguf-py/gguf/scripts/gguf_new_metadata.py --special-token eot "<start_function_response>" raw.gguf model.gguf
+python gguf-py/gguf/scripts/gguf_new_metadata.py --special-token eot "<start_function_response>" raw.gguf home-functiongemma-270m-pl.gguf
+llama-quantize home-functiongemma-270m-pl.gguf home-functiongemma-270m-pl-q8.gguf Q8_0      # optional, smaller; score it too
 ```
 
-6. **Serve:** `llama-server --jinja --special -m model.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
+6. **Serve:** `llama-server --jinja --special --skip-chat-parsing --alias home-functiongemma-270m-pl -m home-functiongemma-270m-pl.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
 7. **Score** every test file again.
 
 ## Connecting it to home-llm
-- Install the integration from this branch. The upstream version drops numbers and lists from FunctionGemma calls, so "set the lamp to 40%" loses the 40.
-- With llama-server, keep `--special`. Current llama.cpp doesn't turn FunctionGemma calls into structured tool calls, so home-llm has to find the call markers in the text.
-- In home-llm's "Extra request parameters", add `stop` with the value `["<start_function_response>"]`. Otherwise that marker can end up in the spoken reply.
+1. **Install the integration from this branch.** The upstream version drops numbers and lists from FunctionGemma calls, lists every device twice in current Home Assistant, and sends llama-server tool results that it rejects.
+2. **Add it as a "llama.cpp server" backend** and keep `home-functiongemma` in the model name (the `--alias` above does that). home-llm uses the name to pick the right settings when you add the model.
+3. **Check those settings:** tool call prefix `<start_function_call>`, suffix `<end_function_call>`, in-context examples off, tool response as string on. An entry made before this branch keeps its old settings, so add the model again.
+4. **In "Extra request parameters",** add `stop` with the value `["<start_function_response>", "<end_of_turn>"]`. Otherwise these markers end up in the spoken reply.
+
+Why the server options matter:
+- `--special` keeps the call markers in the text. Current llama.cpp doesn't turn FunctionGemma calls into structured tool calls, so home-llm looks for the markers.
+- `--skip-chat-parsing` goes with our chat template. Without it, llama-server refuses replies that contain a call.
 
 ## Versions
 Checked on 24 December 2026. Install `axolotl==0.22.0` and let it choose the rest (transformers 5.27.0, trl 1.19.0, torch below 2.16). Upgrading those separately breaks its pins. For llama.cpp I used commit `47bde17`.

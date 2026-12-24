@@ -53,8 +53,11 @@ class Pool:
     """Choose a phrasing. About one in nine is reserved for the 'unseen' test set."""
     mode = "train"      # train -> only seen phrasings, unseen -> only reserved ones when a list has any
     used_unseen = False
+    # reserved by hand, because the hash left these kinds of command without an unseen phrasing
+    extra = {"zarygluj {x}", "zamknij zamek w {l}", "odrygluj {x}", "czy możesz odblokować {x}?", "przestaw {x} na {t}", "chcę mieć {t} {a}", "zrób {x} na {adv}", "zmień kolor {g} na {adj}",
+             "daj {c} na {l}", "za {d} trzeba {f} {x}", "{i} za {d} {x}", "nie ruszaj {g}"}
     @classmethod
-    def held(cls, s): return hashlib.md5(s.encode()).digest()[0] % 9 == 0
+    def held(cls, s): return s in cls.extra or hashlib.md5(s.encode()).digest()[0] % 9 == 0
     @classmethod
     def pick(cls, options):
         seen = [o for o in options if not cls.held(str(o))] or options
@@ -65,7 +68,7 @@ class Pool:
                 return R.choice(held)
         return R.choice(seen)
 WRAP = ["{i} {x}", "{i} {x}", "{i} {x}", "{i} proszę {x}", "proszę {f} {x}", "czy możesz {f} {x}?", "możesz {f} {x}?", "czy mógłbyś {f} {x}?", "hej, {i} {x}",
-        "{i} mi {x}", "chcę {f} {x}", "trzeba {f} {x}", "poproszę {f} {x}", "{i} teraz {x}", "chciałbym {f} {x}", "chciałabym {f} {x}", "dasz radę {f} {x}?", "weź {i} {x}", "{x} {i}", "{x} proszę {f}"]
+        "{i} mi {x}", "chcę {f} {x}", "trzeba {f} {x}", "spróbuj {f} {x}", "{i} teraz {x}", "chciałbym {f} {x}", "chciałabym {f} {x}", "dasz radę {f} {x}?", "weź {i} {x}", "{x} {i}", "{x} proszę {f}"]
 def say(verbs, x):
     """verbs: [(imperative, infinitive)]"""
     combo = Pool.pick([(v, w) for v in verbs for w in dict.fromkeys(WRAP)] + [(v, "{i} {x}") for v in verbs] * 5)
@@ -85,10 +88,10 @@ L_OFF = [("wyłącz", "wyłączyć"), ("zgaś", "zgasić")]
 OPEN, CLOSE = [("otwórz", "otworzyć")], [("zamknij", "zamknąć")]
 C_OPEN = {"rol": OPEN + [("podnieś", "podnieść"), ("odsłoń", "odsłonić")], "żal": OPEN + [("podnieś", "podnieść"), ("odsłoń", "odsłonić")],
           "zas": [("odsłoń", "odsłonić"), ("rozsuń", "rozsunąć"), ("otwórz", "otworzyć")], "mar": [("rozwiń", "rozwinąć"), ("otwórz", "otworzyć"), ("rozłóż", "rozłożyć")], "bra": OPEN + [("podnieś", "podnieść")],
-          "pli": OPEN + [("podnieś", "podnieść"), ("odsłoń", "odsłonić")], "oki": OPEN, "mos": OPEN + [("podnieś", "podnieść")]}
+          "pli": OPEN + [("podnieś", "podnieść"), ("odsłoń", "odsłonić")], "oki": OPEN, "drz": OPEN, "wro": OPEN, "mos": OPEN + [("podnieś", "podnieść")]}
 C_CLOSE = {"rol": CLOSE + [("opuść", "opuścić"), ("zasłoń", "zasłonić"), ("spuść", "spuścić")], "żal": CLOSE + [("opuść", "opuścić"), ("zasłoń", "zasłonić")],
-           "zas": [("zasłoń", "zasłonić"), ("zasuń", "zasunąć"), ("zamknij", "zamknąć")], "mar": [("zwiń", "zwinąć"), ("zamknij", "zamknąć"), ("złóż", "złożyć")], "bra": CLOSE + [("opuść", "opuścić")],
-           "pli": CLOSE + [("opuść", "opuścić"), ("zasłoń", "zasłonić")], "oki": CLOSE, "mos": CLOSE + [("opuść", "opuścić")]}
+           "zas": [("zaciągnij", "zaciągnąć"), ("zasuń", "zasunąć"), ("zamknij", "zamknąć")], "mar": [("zwiń", "zwinąć"), ("zamknij", "zamknąć"), ("złóż", "złożyć")], "bra": CLOSE + [("opuść", "opuścić")],
+           "pli": CLOSE + [("opuść", "opuścić"), ("zasłoń", "zasłonić")], "oki": CLOSE, "drz": CLOSE, "wro": CLOSE, "mos": CLOSE + [("opuść", "opuścić")]}
 
 # ---------------------------------------------------------------- the house
 class Ent:
@@ -96,6 +99,7 @@ class Ent:
         s.domain, s.noun, s.area, s.mod = domain, noun, area, mod
         s.head = noun["nom"].split()[0]
         s.name = s.eid = s.state = s.said = s.called = None; s.attrs = []; s.aliases = []; s.say_area = True
+        s.plain = bool(area and area[0] == "Garaż" and "garaż" in noun["nom"])       # not 'brama garażowa w garażu'
     @property
     def dev(s): return s.domain
     def ref(s, case="acc", area=None):
@@ -103,13 +107,13 @@ class Ent:
         out = s.noun[case]
         if s.mod: out += " " + s.mod
         use = s.say_area if area is None else area
-        if s.area and use:
+        if s.area and use and not s.plain:
             loc, gen = s.area[1], s.area[2]
             out += " " + (loc if R.random() < .88 or s.mod else ("ze " if gen.startswith(("spi", "str")) else "z ") + gen)
         s.said = out
         return out
     def spoken(s):
-        return cap(s.noun["nom"] + (" " + s.mod if s.mod else "") + (" " + s.area[1] if s.area and s.say_area else ""))
+        return cap(s.noun["nom"] + (" " + s.mod if s.mod else "") + (" " + s.area[1] if s.area and s.say_area and not s.plain else ""))
 
 def friendly(e, in_area):
     n = cap(e.noun["nom"]) + (" " + e.mod if e.mod else "")
@@ -170,7 +174,9 @@ class House:
         s.build(); s.finish()
     def build(s):
         while True:
-            areas = R.sample(AREAS, R.randint(2, 9)); names = {a[0] for a in areas}
+            areas = R.sample(AREAS, R.randint(2, 9)); gate = [a for a in AREAS if a[0] in GATES]
+            if gate and R.random() < .3 and not any(a in areas for a in gate): areas[0] = R.choice(gate)
+            names = {a[0] for a in areas}
             if not any(len(c & names) > 1 for c in CONFLICTS): break
         s.areas, s.has_areas, s.ents, s.facts = areas, R.random() < .8, [], []
         for a in areas:
@@ -183,7 +189,7 @@ class House:
                 if " " not in n["nom"] and h in ("lampa", "lampka", "taśma", "kinkiet", "światło") and n["g"] != "p" and not out and R.random() < .35:
                     for m in R.sample(LIGHT_MODS, R.choice([1, 2])): s.ents.append(Ent("light", n, a, m))
                 else: s.ents.append(Ent("light", n, a))
-            if a[0] in GATES and R.random() < .8: s.ents.append(Ent("cover", GATES[a[0]], a))
+            if a[0] in GATES and R.random() < .8: s.ents.append(Ent("cover", R.choice(GATES[a[0]]), a))
             elif a[0] in ("Taras", "Balkon"):
                 if R.random() < .5: s.ents.append(Ent("cover", MARKIZA, a))
             elif not out and R.random() < .5:
@@ -203,7 +209,9 @@ class House:
             if R.random() < .08: s.facts.append(("sensor", "poziom CO2", a, str(R.randint(380, 1600))))
             if R.random() < .06: s.facts.append(("sensor", "poziom pyłu PM2.5", a, str(R.randint(2, 90))))
             if not out and R.random() < .2: s.facts.append(("binary_sensor", "okno", a, R.choice(["on", "off"])))
+        taken = {e.noun["nom"] for e in s.ents if e.domain == "cover"}
         for n in R.sample(LOCKS, R.choice([0, 1, 1, 2])):
+            if "garaż" in n["nom"] and any("garaż" in t for t in taken): continue
             s.ents.append(Ent("lock", n))
         if R.random() < .5: s.ents.append(Ent("vacuum", R.choice(VACUUMS)))
         s.lists = []
@@ -334,6 +342,9 @@ def pick(h, *d, cond=lambda e: True):
     e.say_area = bool(e.area) and not (e.unique and R.random() < .45)
     if not e.say_area and e.head in ("światło", "oświetlenie", "ledy", "halogeny") and len(h.of("light")) > 1: e.say_area = True
     return e
+def pick_cover(h):
+    """Garage doors and gates are rare but matter most, so they are chosen more often than blinds."""
+    return pick(h, "cover", cond=lambda e: e.head in GATE_HEADS) if any(e.head in GATE_HEADS for e in h.of("cover")) and R.random() < .5 else pick(h, "cover")
 def done(e, stem, extra=""):
     p = PART[e.noun["g"]]
     return f"{e.spoken()} {stem}{p}{extra}."
@@ -369,12 +380,12 @@ def a_color(h):
           x=e.ref(), g=e.ref("gen"), l=e.ref("loc"), n=e.ref("nom"), adj=adj, adv=adv) + tail
     return u, [("HassLightSet", h.target(e, **args), [e])], f"{e.spoken()}: kolor {adj}{extra}."
 def a_cover(h):
-    e = pick(h, "cover"); k = e.head[:3]
+    e = pick_cover(h); k = e.head[:3]
     if R.random() < .5:
         return say(C_OPEN[k], e.ref()), [("HassTurnOn", h.target(e), [e])], done(e, "otwart")
     return say(C_CLOSE[k], e.ref()), [("HassTurnOff", h.target(e), [e])], done(e, "zamknięt")
 def a_coverpos(h):
-    e = pick(h, "cover")
+    e = pick_cover(h)
     if R.random() < .2: return T(["zatrzymaj {x}", "stop, zatrzymaj {x}", "zatrzymaj natychmiast {x}", "wystarczy, zatrzymaj {x}", "niech {n} się zatrzyma" if e.noun["g"] != "p" else "niech {n} się zatrzymają"], x=e.ref(), n=e.ref("nom")), [("HassStopMoving", h.target(e), [e])], done(e, "zatrzyman")
     if R.random() < .25: n, p = 50, "połowy"; u = T(["otwórz {x} do {p}", "zamknij {x} do {p}", "opuść {x} do {p}", "ustaw {x} w połowie", "przymknij {x} do {p}"], x=e.ref(), p=p)
     else:
@@ -387,6 +398,25 @@ def a_lock(h):
         return u, [("HassTurnOn", h.target(e), [e])], done(e, "zablokowan")
     u = T(["odblokuj {x}", "odrygluj {x}", "otwórz zamek w {l}", "otwórz {x}", "odblokuj zamek w {l}", "proszę odblokować {x}", "czy możesz odblokować {x}?", "odklucz {x}"], x=e.ref(), l=e.ref("loc"))
     return u, [("HassTurnOff", h.target(e), [e])], done(e, "odblokowan")
+def a_door(h):
+    """'zamknij drzwi' or 'otwórz bramę' without saying which: act if there is one, ask if there are more, never guess."""
+    if h.here: raise Skip
+    gate = R.random() < .3; w = "bramę" if gate else "drzwi"; stem = "brama" if gate else "drzwi"
+    D = [e for e in h.of("lock", "cover") if stem in e.noun["nom"].split()]; opening = R.random() < .5; h.door = None
+    only_lock = not gate and R.random() < .3                      # 'zablokuj' and 'odblokuj' can only mean a lock
+    if only_lock: D = [e for e in D if e.domain == "lock"]; v = [("odblokuj", "odblokować")] if opening else [("zablokuj", "zablokować")]
+    else: v = OPEN if opening else CLOSE
+    if len({e.noun["nom"] for e in D}) < len(D): raise Skip
+    u = say(v, w)
+    if not D:
+        if h.of("lock") or any(e.head in GATE_HEADS for e in h.of("cover")): raise Skip
+        return u, [], f"Nie widzę takiego urządzenia: {stem}."
+    if len(D) == 1: return (u,) + door(h, D[0], opening)
+    h.door = (D, opening); n = [e.noun["acc"] for e in D]; R.shuffle(n)
+    return u, [], f"{'Którą bramę' if gate else 'Które drzwi'}: {', '.join(n[:-1])} czy {n[-1]}?"
+def door(h, e, opening):
+    e.say_area = False; e.said = e.noun["acc"]; lock = e.domain == "lock"
+    return [("HassTurnOn" if opening != lock else "HassTurnOff", h.target(e), [e])], done(e, ("odblokowan" if opening else "zablokowan") if lock else ("otwart" if opening else "zamknięt"))
 def a_fan(h):
     e = pick(h, "fan"); n = level()
     return T(["ustaw {x} na {p}", "ustaw prędkość {g} na {p}", "prędkość {g} na {p}", "zmień prędkość {g} na {p}", "daj {x} na {p}", "proszę ustawić {x} na {p}", "niech {n} chodzi na {p}", "ustaw obroty {g} na {p}"], x=e.ref(), g=e.ref("gen"), n=e.ref("nom"), p=pct(n)), \
@@ -545,7 +575,7 @@ def a_ambiguous(h):
     return say([verb], e.noun["acc"]), [], f"{cap(KTORY[e.noun['g']])} {e.noun['acc']}: {', '.join(locs[:-1])} czy {locs[-1]}?"
 def a_which(h):
     """'zgaś światło' without a room: use the room of the voice device if the prompt names it, otherwise ask."""
-    d = R.choice(["light", "light", "light", "cover"]); L = [e for e in h.of(d) if e.area and e.head not in ("brama", "markiza")]; areas = [a for a in h.areas if any(e.area is a for e in L)]
+    d = R.choice(["light", "light", "light", "cover"]); L = [e for e in h.of(d) if e.area and e.head not in (*GATE_HEADS, "markiza")]; areas = [a for a in h.areas if any(e.area is a for e in L)]
     if d == "light": x = R.choice(["światło", "światło", "światło", "światła"]); on = R.random() < .45; v = L_ON if on else L_OFF
     else:
         on = R.random() < .5; w = R.choice(["roletę", "rolety"]); L = [e for e in L if e.head[:3] == "rol"]; areas = [a for a in areas if any(e.area is a for e in L)]; x = w; v = (C_OPEN if on else C_CLOSE)["rol"]
@@ -585,10 +615,14 @@ def a_delay(h):
     u = T(["{i} {x} za {d}", "za {d} {i} {x}", "{i} za {d} {x}", "czy możesz {f} {x} za {d}?", "proszę za {d} {f} {x}", "chcę {f} {x} za {d}", "za {d} trzeba {f} {x}"], i=i, f=f, x=x, d=d)
     return u, [("schedule_command", {"command": cap(f"{i} {x}"), **args}, [])], f"Dobrze, zrobię to za {nice}."
 def a_negated(h):
-    """'nie gaś światła' must not trigger anything."""
-    e = pick(h, "light", "switch", "cover", "lock", "media_player"); g = e.ref("gen")
-    v = {"light": ["nie zapalaj", "nie gaś", "nie włączaj", "nie wyłączaj"], "cover": ["nie otwieraj", "nie zamykaj"], "lock": ["nie odblokowuj", "nie otwieraj"]}.get(e.domain, ["nie włączaj", "nie wyłączaj"])
-    return T(["{v} {g}", "{v} na razie {g}", "tylko {v} {g}", "proszę, {v} {g}", "{v} teraz {g}"], v=R.choice(v), g=g), [], R.choice(["Dobrze, nic nie zmieniam.", "W porządku, zostawiam bez zmian."])
+    """'nie gaś światła' must not trigger anything. Half of these are about locks, gates and garage doors."""
+    risky = [e for e in h.of("lock", "cover") if e.domain == "lock" or e.head in GATE_HEADS]
+    e = pick(h, "lock", "cover", cond=lambda e: e in risky) if risky and R.random() < .6 else pick(h, "light", "switch", "cover", "lock", "media_player"); g = e.ref("gen")
+    v = {"light": ["nie zapalaj", "nie gaś", "nie włączaj", "nie wyłączaj"], "cover": ["nie otwieraj", "nie zamykaj"], "lock": ["nie odblokowuj", "nie otwieraj", "nie zamykaj", "nie blokuj"]}.get(e.domain, ["nie włączaj", "nie wyłączaj"])
+    o = ["{v} {g}", "{v} na razie {g}", "tylko {v} {g}", "proszę, {v} {g}", "{v} teraz {g}", "{v} jeszcze {g}", "nie ruszaj {g}"]
+    if e.domain in ("cover", "lock"): o += ["zostaw {x} {adj}", "niech {n} {z} {nadj}"]
+    q = "otwart" if e.state in ("open", "unlocked", "opening") else "zamknięt"
+    return T(o, v=R.choice(v), g=g, x=e.ref(), n=e.ref("nom"), adj=q + {"f": "ą"}.get(e.noun["g"], PART[e.noun["g"]]), nadj=q + PART[e.noun["g"]], z="zostaną" if e.noun["g"] == "p" else "zostanie"), [], R.choice(["Dobrze, nic nie zmieniam.", "W porządku, zostawiam bez zmian."])
 def a_unsupported(h):
     if not h.timers and R.random() < .4:
         return T(["ustaw minutnik na {d}", "nastaw minutnik na {d}", "ustaw timer na {d}", "minutnik na {d}"], d=dur()[0]), [], "Nie mogę ustawić minutnika na tym urządzeniu."
@@ -604,9 +638,9 @@ CHAT = [(["dziękuję", "dzięki", "super, dzięki"], "Nie ma za co."), (["kim j
         (["zamów pizzę", "zadzwoń do mamy", "kup bilety do kina", "wyślij maila do szefa", "jaki jest kurs euro?", "kto wygrał wczoraj mecz?", "zarezerwuj stolik na wieczór", "napisz wiersz o kocie"], "Nie mogę tego zrobić, obsługuję tylko urządzenia w domu.")]
 def a_chat(h): q, a = R.choice(CHAT); return Pool.pick(q), [], a
 
-ACTIONS = [(a_light, 15), (a_onoff, 12), (a_bright, 9), (a_color, 8), (a_cover, 8), (a_coverpos, 5), (a_lock, 6), (a_fan, 4), (a_climate, 8), (a_media, 12),
+ACTIONS = [(a_light, 15), (a_onoff, 12), (a_bright, 9), (a_color, 8), (a_cover, 8), (a_coverpos, 5), (a_lock, 7), (a_door, 6), (a_fan, 4), (a_climate, 8), (a_media, 12),
            (a_vacuum, 8), (a_todo, 7), (a_area, 13), (a_timer, 16), (a_status, 11), (a_missing, 7), (a_ambiguous, 2), (a_which, 7), (a_chat, 2),
-           (a_scene, 6), (a_delay, 6), (a_negated, 2), (a_unsupported, 3)]
+           (a_scene, 6), (a_delay, 6), (a_negated, 6), (a_unsupported, 3)]
 SIMPLE = [(a_light, 5), (a_onoff, 4), (a_cover, 4), (a_lock, 2), (a_climate, 2), (a_bright, 2), (a_area, 2)]
 PRON = {"m": "go", "f": "ją", "n": "je", "p": "je"}
 
@@ -638,7 +672,7 @@ def multi(h):
     for _ in range(k):
         p = R.choices(*zip(*SIMPLE))[0](h); parts.append((re.sub(r"[?!.]$", "", p[0]), p[1], p[2]))
     ids = [id(e) for p in parts for c in p[1] for e in c[2]]
-    if len(ids) != len(set(ids)) or any(re.match(r"(hej|czy|możesz|dasz|weź|ciemno)", p[0]) for p in parts[1:]): raise Skip
+    if len(ids) != len(set(ids)) or any(re.match(r"(hej|czy|możesz|dasz|weź|spróbuj|ciemno)", p[0]) for p in parts[1:]): raise Skip
     u = parts[0][0] + R.choice([" i ", " i ", ", a potem ", " oraz ", ", "]) + " i ".join(p[0] for p in parts[1:])
     return u, [c for p in parts for c in p[1]], " ".join(p[2] for p in parts)
 
@@ -650,6 +684,11 @@ def conversation(h):
         if not h.answer: raise Skip
         a, do = h.answer; c, ans = do(a)
         return "clarify", [first, (T(["{l}", "{l}", "{n}", "{l} poproszę", "no {l}", "chodzi o {x}"], l=a[1], n=a[0].lower(), x=a[3]), c, ans)]
+    if r < .3:
+        first = a_door(h)
+        if not h.door: raise Skip
+        D, opening = h.door; e = R.choice(D); x = e.noun["acc"]; short = " ".join(w for w in x.split() if w not in ("drzwi", "bramę"))
+        c, ans = door(h, e, opening); return "clarify", [first, (T(["{s}", "{x}", "{s} poproszę", "chodzi o {x}", "te {s}" if e.noun["g"] == "p" else "tę {s}"], s=short, x=x), c, ans)]
     if r < .4:
         first = a_ambiguous(h); v, tool = h.pending; e = R.choice(v); e.say_area = True; loc = e.area[1]
         ten = {"m": "ten", "f": "ta", "n": "to", "p": "te"}[e.noun["g"]]; u = T(["{l}", "{l}", "{t} {l}", "{l} poproszę", "chodzi o {x}", "{x}"], l=loc, t=ten, x=e.ref())
@@ -663,7 +702,7 @@ def conversation(h):
         if t == "HassLightSet": on = False
         v = (("otwórz", "otwart") if on else ("zamknij", "zamknięt")) if e.domain == "cover" else (("włącz", "włączon") if on else ("wyłącz", "wyłączon"))
         return "followup", [first, (T(["a teraz {v}", "{v} {z}", "jednak {v}", "jednak {z} {v}", "{v} {z} z powrotem", "dobra, {v} {z}"], v=v[0], z=p), [("HassTurnOn" if on else "HassTurnOff", h.target(e), [e])], done(e, v[1]))]
-    pool = R.choices(*zip(*[x for x in ACTIONS if x[0] not in (a_ambiguous, a_which)]), k=2); return "newtopic", [pool[0](h), pool[1](h)]
+    pool = R.choices(*zip(*[x for x in ACTIONS if x[0] not in (a_ambiguous, a_which, a_door)]), k=2); return "newtopic", [pool[0](h), pool[1](h)]
 
 ERRORS = [("HomeAssistantError", "Failed to perform the action {t}: device did not respond"), ("TimeoutError", ""), ("MatchFailedError", "<MatchFailedError result=MatchTargetsResult(is_match=False)>"),
           ("HomeAssistantError", "Entity is not available"), ("ServiceValidationError", "The device is offline")]
@@ -685,8 +724,8 @@ def result_messages(h, calls, fail):
         if fail:
             err, text = fail; res = {"error": err, **({"error_text": text.format(t=n)} if text else {})}
         elif n == "schedule_command": res = {"success": True}
-        else: res = {"speech": {}, "response_type": "action_done", "data": {"success": [{"name": e.name, "type": "entity", "id": e.eid} for e in L], "failed": []}}
-        m = {"role": "tool", "train_on_turn": False, "name": h.names[n], "content": json.dumps(res, ensure_ascii=False)}
+        else: res = {"speech": {}, "response_type": "action_done", "data": {"success": ([{"name": a["area"], "type": "area", "id": slug(a["area"])}] if "area" in a and L else []) + [{"name": e.name, "type": "entity", "id": e.eid} for e in L], "failed": []}}
+        m = {"role": "tool", "train_on_turn": False, "name": h.names[n], "content": json.dumps(res, ensure_ascii=False, separators=(",", ":"))}
         if raw: m["raw"] = f"response:{h.names[n]}{{{fg({'result': res})[1:-1]}}}"
         out.append(m)
     return out

@@ -346,7 +346,7 @@ chat_template_jinja: |
                   {%- if 'name' in message -%}
                       {{ '<start_function_response>response:' + message['name'] | trim + '{value:' + format_argument(message['content'], escape_keys=False) + '}<end_function_response>' }}
                   {%- else -%}
-                      {{ raise_exception("Invalid tool response: 'name' must be provided.") }}
+                      {#- Must not raise: llama.cpp tries this layout to find out what the template supports. -#}{{ '<start_function_response>response:unknown{value:' + format_argument(message['content'], escape_keys=False) + '}<end_function_response>' }}
                   {%- endif -%}
               {%- elif message['content'] is iterable -%}
                   {%- for item in message['content'] -%}

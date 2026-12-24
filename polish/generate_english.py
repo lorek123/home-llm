@@ -14,6 +14,8 @@ def N(s, num="s"): return dict(nom=s, gen=s, acc=s, loc=s, g=num)      # s = sin
 A = lambda name, prep="in", the=True: (name, f"{prep} {'the ' if the else ''}{name.lower() if the else name}", name.lower() if the else name, f"{'the ' if the else ''}{name.lower() if the else name}")
 g.AREAS = [A(x) for x in ["Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Study", "Garage", "Basement", "Attic", "Garden", "Dining room", "Kids' room", "Guest room",
            "Laundry room", "Pantry", "Workshop", "Gym", "Lounge", "Master bedroom", "Nursery", "Utility room"]] + [A("Terrace", "on"), A("Balcony", "on"), A("Driveway", "on"), A("Landing", "on"), A("Emma's room", "in", False), A("Jack's room", "in", False)]
+Pool.extra = {"make {x} {c}", "check if {x} {j} {o}", "what temperature is {x} set to?", "put {i} on {l}", "take {i} off {l}", "activate the {w} scene", "{c} for now", "put {x} on {t}", "change the temperature {l} to {t}",
+              "in {d}, {c}", "secure {x}", "great, thanks", "send {x} back to its dock"}
 g.OUTDOOR = {"Terrace", "Balcony", "Garden", "Driveway"}
 g.CONFLICTS = [{"Bedroom", "Master bedroom"}, {"Living room", "Lounge"}, {"Office", "Study"}, {"Laundry room", "Utility room"}, {"Kids' room", "Emma's room"}, {"Kids' room", "Jack's room"}, {"Hallway", "Landing"}]
 g.LIGHTS = [N("light"), N("ceiling light"), N("lamp"), N("floor lamp"), N("table lamp"), N("bedside lamp"), N("chandelier"), N("wall light"), N("LED strip"), N("spotlights", "p"), N("pendant light"), N("fairy lights", "p"), N("night light")]
@@ -173,6 +175,19 @@ def a_lock(h):
     e = pick(h, "lock"); x = e.ref()
     if R.random() < .5: return T(["lock {x}", "lock up {x}", "make sure {x} is locked", "secure {x}", "please lock {x}", "can you lock {x}?", "bolt {x}"], x=x), [("HassTurnOn", h.target(e), [e])], done(e, "locked")
     return T(["unlock {x}", "please unlock {x}", "can you unlock {x}?", "open the lock on {x}", "unbolt {x}"], x=x), [("HassTurnOff", h.target(e), [e])], done(e, "unlocked")
+def a_door(h):
+    if h.here: raise Skip
+    D = [e for e in h.of("lock", "cover") if e.head == "door"]; opening = R.random() < .5; h.door = None; lock = R.random() < .3
+    if lock: D = [e for e in D if e.domain == "lock"]
+    u = say((["unlock {x}"] if opening else ["lock {x}"]) if lock else ["open {x}"] if opening else ["close {x}", "shut {x}"], "the door")
+    if not D:
+        if h.of("lock") or any(e.head in ("door", "gate") for e in h.of("cover")): raise Skip
+        return u, [], "I can't find a door in this home."
+    if len(D) == 1: return (u,) + door(h, D[0], opening)
+    h.door = (D, opening); n = ["the " + e.noun["nom"] for e in D]; return u, [], f"Which door: {', '.join(n[:-1])} or {n[-1]}?"
+def door(h, e, opening):
+    e.say_area = False; e.said = e.noun["nom"]; lock = e.domain == "lock"
+    return [("HassTurnOn" if opening != lock else "HassTurnOff", h.target(e), [e])], done(e, ("unlocked" if opening else "locked") if lock else ("now open" if opening else "now closed"))
 def a_fan(h):
     e = pick(h, "fan"); n = level(); return T(["set {x} to {p}", "set the speed of {x} to {p}", "run {x} at {p}", "change {x} to {p}", "put {x} on {p}"], x=e.ref(), p=pct(n)), [("HassFanSetSpeed", h.target(e, percentage=n), [e])], done(e, f"set to {n}%")
 def a_climate(h):
@@ -305,7 +320,7 @@ def a_delay(h):
     e = pick(h, "light", "light", "switch", "fan", "cover", "media_player", "climate"); c = R.choice(ov(e, R.random() < .35)).format(x=e.ref()); d, a = dur()
     return T(["{c} in {d}", "in {d}, {c}", "can you {c} in {d}?", "please {c} in {d}", "I want you to {c} in {d}"], c=c, d=d), [("schedule_command", {"command": cap(c), **a}, [])], f"OK, I'll do that in {d}."
 def a_negated(h):
-    e = pick(h, "light", "switch", "cover", "lock", "media_player"); v = {"cover": ["don't open {x}", "don't close {x}"], "lock": ["don't unlock {x}", "don't open {x}"]}.get(e.domain, ["don't turn on {x}", "don't turn off {x}", "don't turn {x} off"])
+    e = pick(h, *(["lock"] if h.of("lock") and R.random() < .5 else ["light", "switch", "cover", "lock", "media_player"])); v = {"cover": ["don't open {x}", "don't close {x}"], "lock": ["don't unlock {x}", "don't open {x}", "don't lock {x}"]}.get(e.domain, ["don't turn on {x}", "don't turn off {x}", "don't turn {x} off"])
     return T(["{c}", "{c} yet", "please {c}", "{c} for now"], c=R.choice(v).format(x=e.ref())), [], R.choice(["OK, I'll leave it as it is.", "All right, nothing changed."])
 def a_unsupported(h):
     if not h.timers and R.random() < .4: return T(["set a timer for {d}", "start a timer for {d}", "timer for {d}"], d=dur()[0]), [], "I can't set timers on this device."
@@ -314,7 +329,7 @@ def a_unsupported(h):
 CHAT = [(["thank you", "thanks", "great, thanks"], "You're welcome."), (["who are you?", "what's your name?"], "I'm Al, the assistant that controls this home."), (["hello", "hi", "good morning"], "Hi, how can I help?"),
         (["order a pizza", "call my mum", "book a taxi", "email my boss", "who won the game yesterday?", "write a poem about a cat"], "I can't do that. I only control the devices in this home.")]
 def a_chat(h): q, a = R.choice(CHAT); return Pool.pick(q), [], a
-W = dict(light=15, onoff=12, bright=9, color=8, cover=8, coverpos=5, lock=6, fan=4, climate=8, media=12, vacuum=8, todo=7, area=13, timer=16, status=11, missing=7, ambiguous=2, which=7, chat=2, scene=6, delay=6, negated=2, unsupported=3)
+W = dict(light=15, onoff=12, bright=9, color=8, cover=8, coverpos=5, lock=7, door=6, fan=4, climate=8, media=12, vacuum=8, todo=7, area=13, timer=16, status=11, missing=7, ambiguous=2, which=7, chat=2, scene=6, delay=6, negated=6, unsupported=3)
 g.ACTIONS = [(globals()["a_" + k], w) for k, w in W.items()]; SIMPLE = [(a_light, 5), (a_onoff, 4), (a_cover, 4), (a_lock, 2), (a_climate, 2), (a_bright, 2), (a_area, 2)]
 def multi(h):
     ps = [R.choices(*zip(*SIMPLE))[0](h) for _ in range(2 if R.random() < .85 else 3)]; ids = [id(e) for p in ps for c in p[1] for e in c[2]]
@@ -326,6 +341,11 @@ def conversation(h):
         first = a_which(h)
         if not h.answer: raise Skip
         a, do = h.answer; c, ans = do(a); return "clarify", [first, (T(["{l}", "{l}", "{n}", "{n} please", "{l} please"], l=a[1], n=a[3]), c, ans)]
+    if r < .3:
+        first = a_door(h)
+        if not h.door: raise Skip
+        D, opening = h.door; e = R.choice(D); n = e.noun["nom"]; c, ans = door(h, e, opening)
+        return "clarify", [first, (T(["the {n}", "{n}", "the {n} please", "I mean the {n}"], n=n), c, ans)]
     if r < .4:
         first = a_ambiguous(h); v, on = h.pending; e = R.choice(v); e.say_area = True; _, calls, ans = act(h, e, on)
         return "clarify", [first, (T(["{l}", "{l}", "the one {l}", "{l} please", "{x}"], l=e.area[1], x=e.ref()), calls, ans)]
@@ -335,7 +355,7 @@ def conversation(h):
             n = level(); return "followup", [first, (T(["now set {z} to {p}", "make {z} {p}", "actually, {p}", "change {z} to {p}"], z=z, p=pct(n)), [("HassLightSet", h.target(e, brightness=n), [e])], done(e, f"set to {n}%"))]
         on = t == "HassTurnOff"; v = {(1, 1): "open {z}", (1, 0): "close {z}", (0, 1): "turn {z} on", (0, 0): "turn {z} off"}[(int(e.domain == "cover"), int(on))].format(z=z)
         return "followup", [first, (T(["now {v}", "{v}", "actually, {v}", "{v} again", "never mind, {v}"], v=v), [("HassTurnOn" if on else "HassTurnOff", h.target(e), [e])], act(h, e, on)[2])]
-    f = R.choices(*zip(*[x for x in g.ACTIONS if x[0] not in (a_ambiguous, a_which)]), k=2); return "newtopic", [f[0](h), f[1](h)]
+    f = R.choices(*zip(*[x for x in g.ACTIONS if x[0] not in (a_ambiguous, a_which, a_door)]), k=2); return "newtopic", [f[0](h), f[1](h)]
 def front(u, h):
     if re.match(r"(can|could|would|hey|I|in|on|please|don't|is|are|what)\b", u) or u.endswith("?"): return u
     for a in h.areas:
