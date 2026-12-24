@@ -8,10 +8,11 @@ from homeassistant.components import conversation
 from homeassistant.components.conversation import ConversationEntity, ConversationInput, ConversationResult
 from homeassistant.components.conversation.models import AbstractConversationAgent
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.core import HomeAssistant
-from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.const import CONF_LLM_HASS_API, EVENT_STATE_CHANGED, MATCH_ALL
 from homeassistant.exceptions import TemplateError, HomeAssistantError
-from homeassistant.helpers import intent, llm
+from homeassistant.helpers import entity_registry as er, intent, llm
+from homeassistant.helpers.chat_session import DATA_CHAT_SESSION
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from custom_components.llama_conversation.utils import MalformedToolCallException, PreparedLLMAPI, prompt_as_literal, strip_thinking_blocks, tool_result_data
@@ -25,12 +26,14 @@ from .const import (
     CONF_PROMPT,
     CONF_THINKING_PREFIX,
     CONF_THINKING_SUFFIX,
+    CONF_WARM_UP_ON_LISTENING,
     CONTEXT_BUDGET_MARGIN_TOKENS,
     DEFAULT_PROMPT,
     DEFAULT_CONTEXT_LENGTH,
     DEFAULT_MAX_TOOL_CALL_ITERATIONS,
     DEFAULT_THINKING_PREFIX,
     DEFAULT_THINKING_SUFFIX,
+    DEFAULT_WARM_UP_ON_LISTENING,
     DOMAIN,
 )
 
@@ -67,6 +70,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalLLMConfigEntry, asy
 
     return True
 
+@callback
+def _satellite_started_listening(event_data: EventStateChangedData) -> bool:
+    """Tell whether a voice satellite has just started to listen for a command."""
+    old, new = event_data["old_state"], event_data["new_state"]
+    return (
+        event_data["entity_id"].startswith("assist_satellite.")
+        and new is not None
+        and new.state == "listening"
+        and (old is None or old.state != "listening")
+    )
+
 class LocalLLMAgent(ConversationEntity, AbstractConversationAgent, LocalLLMEntity):
     """Base Local LLM conversation agent."""
 
@@ -82,15 +96,64 @@ class LocalLLMAgent(ConversationEntity, AbstractConversationAgent, LocalLLMEntit
         # conversation id -> (prompt template, rendered prompt)
         self._system_prompts: OrderedDict[str, Tuple[str, str]] = OrderedDict()
 
+        # voice device id -> the last conversation held there
+        self._device_conversations: Dict[str, str] = {}
+        self._warming_up = False
+
     async def async_added_to_hass(self) -> None:
         """When entity is added to Home Assistant."""
         await super().async_added_to_hass()
         conversation.async_set_agent(self.hass, self.entry, self)
 
+        if self.runtime_options.get(CONF_WARM_UP_ON_LISTENING, DEFAULT_WARM_UP_ON_LISTENING):
+            self.async_on_remove(
+                self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._async_warm_up, event_filter=_satellite_started_listening)
+            )
+
     async def async_will_remove_from_hass(self) -> None:
         """When entity will be removed from Home Assistant."""
         conversation.async_unset_agent(self.hass, self.entry)
         await super().async_will_remove_from_hass()
+
+    async def _async_warm_up(self, event: Event[EventStateChangedData]) -> None:
+        """Have the backend process the prompt while the user is still speaking."""
+        if self._warming_up:
+            return
+
+        from homeassistant.components import assist_pipeline  # only there when voice is set up
+
+        if not any(pipeline.conversation_engine == self.entity_id for pipeline in assist_pipeline.async_get_pipelines(self.hass)):
+            return
+
+        satellite = er.async_get(self.hass).async_get(event.data["entity_id"])
+        device_id = satellite.device_id if satellite else None
+
+        # A conversation that is still going on keeps the prompt it started with, which the backend already
+        # has. Rendering the current states now would push that one out of the cache.
+        conversation_id = self._device_conversations.get(device_id or "")
+        if conversation_id in self._system_prompts and conversation_id in self.hass.data.get(DATA_CHAT_SESSION, {}):
+            return
+
+        self._warming_up = True
+        try:
+            options = self.runtime_options
+            llm_api: llm.APIInstance | None = None
+            if api_id := options.get(CONF_LLM_HASS_API):
+                # the same context as the command that follows: the device decides on its room and its timers
+                llm_api = await llm.async_get_api(self.hass, api_id, llm.LLMContext(
+                    platform=DOMAIN,
+                    context=event.context,
+                    language=self.hass.config.language,
+                    assistant=conversation.DOMAIN,
+                    device_id=device_id,
+                    agent_id=self.entity_id,
+                ))
+            system_prompt = self.client._generate_system_prompt(options.get(CONF_PROMPT, DEFAULT_PROMPT), llm_api, options)
+            await self.client._async_warm_up(system_prompt, llm_api, options)
+        except Exception:  # the command itself will report what is wrong
+            _LOGGER.debug("Could not warm up the prompt", exc_info=True)
+        finally:
+            self._warming_up = False
 
     @property
     def supported_languages(self) -> list[str] | Literal["*"]:
@@ -121,6 +184,8 @@ class LocalLLMAgent(ConversationEntity, AbstractConversationAgent, LocalLLMEntit
         iterations = max(1, requested_iterations)
 
         llm_context = user_input.as_llm_context(DOMAIN)
+        if user_input.device_id:
+            self._device_conversations[user_input.device_id] = chat_log.conversation_id
 
         # Resolve the API here (rather than letting the chat log do it) because the tool list is rendered
         # into the prompt template. PreparedLLMAPI makes sure it is only resolved once per turn.

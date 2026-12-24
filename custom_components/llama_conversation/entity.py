@@ -464,6 +464,9 @@ class LocalLLMClient:
                     tool_calls=[tool_call]
                 )
     
+    async def _async_warm_up(self, system_prompt: str, llm_api: llm.APIInstance | None, entity_options: dict[str, Any]) -> None:
+        """Let the backend process the prompt ahead of the user's command. Backends without a prompt cache do nothing."""
+
     def _async_get_all_exposed_domains(self) -> list[str]:
         """Gather all exposed domains"""
         domains = set()

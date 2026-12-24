@@ -4,13 +4,16 @@ import inspect
 import json
 import pytest
 
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, template
+
+from custom_components.llama_conversation.config_flow import build_prompt_template
 
 from custom_components.llama_conversation.entity import LocalLLMClient
 from custom_components.llama_conversation.const import (
     BACKEND_TYPE_LLAMA_CPP,
     BACKEND_TYPE_LLAMA_CPP_SERVER,
     CONF_EXTRA_ATTRIBUTES_TO_EXPOSE,
+    CONF_PROMPT,
     CONF_TOOL_RESPONSE_AS_STRING,
     CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES,
     DEFAULT_TOOL_CALL_PREFIX,
@@ -197,3 +200,37 @@ async def test_generate_system_prompt_lists_each_name_once(monkeypatch, client, 
 def test_functiongemma_tool_responses_match_what_each_backend_accepts():
     assert option_overrides(BACKEND_TYPE_LLAMA_CPP)["home-functiongemma"][CONF_TOOL_RESPONSE_AS_STRING] is False
     assert option_overrides(BACKEND_TYPE_LLAMA_CPP_SERVER)["home-functiongemma"][CONF_TOOL_RESPONSE_AS_STRING] is True
+
+
+@pytest.mark.asyncio
+async def test_states_last_prompt_keeps_its_first_part_when_a_state_changes(monkeypatch, client, hass):
+    def device(entity_id, name, state, area=None, attributes=(), is_alias=False):
+        return {
+            "entity_id": entity_id, "name": name, "state": state, "attributes": list(attributes),
+            "area_name": area, "area_id": area and area.lower(), "is_alias": is_alias,
+        }
+
+    prompt = build_prompt_template("en", option_overrides(BACKEND_TYPE_LLAMA_CPP_SERVER)["home-functiongemma-270m-pl"][CONF_PROMPT])
+
+    def render(lamp_state):
+        return template.Template(prompt, hass).async_render({"devices": [
+            device("lock.front", "Front door", "locked"),
+            device("scene.movie", "Movie", "2026-12-24T20:00:00"),
+            device("light.lamp", "Lamp", lamp_state, "Kitchen"),
+            device("light.lamp", "Reading light", lamp_state, "Kitchen", is_alias=True),
+            device("cover.blind", "Blind", "closed", "Kitchen"),
+            device("climate.heater", "Heater", "off", "Kitchen", ["21 C"]),
+        ]}, parse_result=False)
+
+    fixed, states = render("off").split("State now (anything not listed is off or closed):")
+    assert fixed.splitlines()[2:] == [
+        "lock 'Front door'", "scene 'Movie'", "## Area: Kitchen",
+        "light 'Lamp' / 'Reading light'", "cover 'Blind'", "climate 'Heater'",
+    ]
+    *states, date, instruction = states.split("\n")
+    assert states == ["", "'Front door' = locked", "## Area: Kitchen", "'Heater' = off;21 C"]
+    assert date.startswith("The current time and date is ") and instruction == "User instruction:"
+
+    fixed_on, states_on = render("on").split("State now (anything not listed is off or closed):")
+    assert fixed_on == fixed
+    assert "'Lamp' = on" in states_on and "Reading light" not in states_on

@@ -74,6 +74,38 @@ DEFAULT_PROMPT_BASE = """<persona>
 {%- endfor %}
 {%- endfor %}
 <current_date>"""
+STATES_PROMPT = {
+    "en": "State now (anything not listed is off or closed)",
+    "pl": "Stan teraz (czego tu nie ma, jest wyłączone lub zamknięte)",
+}
+# Lists what never changes first and the current states last, so that a backend with a prompt cache only
+# has to process the short second part again when a device changes. Models must be trained on this layout.
+PROMPT_BASE_STATES_LAST = """<persona>
+<devices>:
+{%- macro row(device) %}
+{{ device.entity_id.split('.')[0] }} '{{ device.name }}'
+{%- for alias in devices | selectattr('is_alias') | selectattr('entity_id', 'eq', device.entity_id) %} / '{{ alias.name }}'{% endfor %}
+{%- endmacro %}
+{%- for device in devices | rejectattr('is_alias') | selectattr('area_id', 'none') %}{{ row(device) }}{% endfor %}
+{%- for area in devices | rejectattr('is_alias') | rejectattr('area_id', 'none') | groupby('area_name') %}
+## <area>: {{ area.grouper }}
+{%- for device in area.list %}{{ row(device) }}{% endfor %}
+{%- endfor %}
+<states>:
+{%- set current = namespace(devices=[]) %}
+{%- for device in devices | rejectattr('is_alias') if device.entity_id.split('.')[0] not in ('scene', 'button', 'input_button', 'event') and (device.state not in ('off', 'closed') or device.attributes) %}
+{%- set current.devices = current.devices + [device] %}
+{%- endfor %}
+{%- for device in current.devices | selectattr('area_id', 'none') %}
+'{{ device.name }}' = {{ ([device.state] + device.attributes) | join(";") }}
+{%- endfor %}
+{%- for area in current.devices | rejectattr('area_id', 'none') | groupby('area_name') %}
+## <area>: {{ area.grouper }}
+{%- for device in area.list %}
+'{{ device.name }}' = {{ ([device.state] + device.attributes) | join(";") }}
+{%- endfor %}
+{%- endfor %}
+<current_date>"""
 DEFAULT_PROMPT_BASE_LEGACY = """<persona>
 <devices>:
 {{ formatted_devices }}
@@ -187,6 +219,8 @@ DEFAULT_MAX_TOOL_CALL_ITERATIONS = 3
 CONF_PROMPT_CACHING_ENABLED = "prompt_caching"
 DEFAULT_PROMPT_CACHING_ENABLED = False
 CONF_PROMPT_CACHING_INTERVAL = "prompt_caching_interval"
+CONF_WARM_UP_ON_LISTENING = "warm_up_on_listening"
+DEFAULT_WARM_UP_ON_LISTENING = False
 DEFAULT_PROMPT_CACHING_INTERVAL = 30
 CONF_OLLAMA_KEEP_ALIVE_MIN = "ollama_keep_alive"
 DEFAULT_OLLAMA_KEEP_ALIVE_MIN = 30
@@ -236,15 +270,22 @@ CONTEXT_BUDGET_MARGIN_TOKENS = 128
 ESTIMATED_CHARS_PER_TOKEN = 4
 
 def option_overrides(backend_type: str) -> dict[str, Any]:
+    functiongemma = {
+        CONF_PROMPT: DEFAULT_PROMPT_BASE + NO_SYSTEM_PROMPT_EXTRAS,
+        CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES: False,
+        CONF_TOOL_CALL_PREFIX: "<start_function_call>",
+        CONF_TOOL_CALL_SUFFIX: "<end_function_call>",
+        # gemma function calling takes tool responses as a dictionary, but llama-server only accepts text content
+        CONF_TOOL_RESPONSE_AS_STRING: backend_type == BACKEND_TYPE_LLAMA_CPP_SERVER,
+    }
     return {
-        "home-functiongemma": {
-            CONF_PROMPT: DEFAULT_PROMPT_BASE + NO_SYSTEM_PROMPT_EXTRAS,
-            CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES: False,
-            CONF_TOOL_CALL_PREFIX: "<start_function_call>",
-            CONF_TOOL_CALL_SUFFIX: "<end_function_call>",
-            # gemma function calling takes tool responses as a dictionary, but llama-server only accepts text content
-            CONF_TOOL_RESPONSE_AS_STRING: backend_type == BACKEND_TYPE_LLAMA_CPP_SERVER,
+        # the first key found in the model name is used, so this must stay above the general entry
+        "home-functiongemma-270m-pl": {
+            **functiongemma,
+            CONF_PROMPT: PROMPT_BASE_STATES_LAST + NO_SYSTEM_PROMPT_EXTRAS,
+            CONF_WARM_UP_ON_LISTENING: True,
         },
+        "home-functiongemma": functiongemma,
         "home-llama-3.2": {
             CONF_PROMPT: DEFAULT_PROMPT_BASE_LEGACY,
             CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES: False,

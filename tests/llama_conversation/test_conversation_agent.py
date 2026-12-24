@@ -5,12 +5,14 @@ session and the chat log), so the chat log the integration talks to is the real 
 """
 
 import dataclasses
-from types import MappingProxyType
+import sys
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
 import voluptuous as vol
 
+import homeassistant.components
 from homeassistant.components import conversation
 from homeassistant.components.conversation import (
     AssistantContent,
@@ -24,13 +26,15 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import intent, llm, template
+from homeassistant.helpers import entity_registry as er, intent, llm, template
+from homeassistant.helpers.chat_session import DATA_CHAT_SESSION
 
 from custom_components.llama_conversation.const import (
     CONF_CHAT_MODEL,
     CONF_ENABLE_STREAMING,
     CONF_MAX_TOOL_CALL_ITERATIONS,
     CONF_PROMPT,
+    CONF_WARM_UP_ON_LISTENING,
     CONF_CONTEXT_LENGTH,
     CONF_MAX_TOKENS,
     DOMAIN,
@@ -697,3 +701,71 @@ async def test_silence_does_not_resurrect_an_earlier_answer(hass: HomeAssistant)
     # an empty answer is dropped from the log by Home Assistant itself, and is not replaced by an older
     # answer from the conversation
     assert result.response.speech["plain"]["speech"] == NO_SPEECH_MESSAGE
+
+
+class WarmUpClient(ScriptedClient):
+    """Records which prompts the agent wants to have processed ahead of time."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        super().__init__(hass)
+        self.warm_ups: list[tuple[str, llm.APIInstance | None]] = []
+
+    async def _async_warm_up(self, system_prompt, llm_api, entity_options):
+        self.warm_ups.append((system_prompt, llm_api))
+
+
+@pytest.fixture
+async def warm_up(hass, monkeypatch):
+    """An agent with warm-up enabled, and a function that makes its voice satellite listen."""
+    register_api(hass)
+    entity = er.async_get(hass).async_get_or_create("assist_satellite", "test", "kitchen", suggested_object_id="kitchen")
+    monkeypatch.setattr(type(er.async_get(hass)), "async_get", lambda _self, _id: SimpleNamespace(device_id="kitchen-device"))
+    client = WarmUpClient(hass)
+    agent = make_agent(hass, client, {CONF_LLM_HASS_API: API_ID, CONF_WARM_UP_ON_LISTENING: True})
+    agent.entity_id = "conversation.test_agent"
+    engine = SimpleNamespace(conversation_engine=agent.entity_id)
+    # the real component needs audio libraries that these tests don't install
+    pipelines = SimpleNamespace(async_get_pipelines=lambda _hass: [engine])
+    monkeypatch.setitem(sys.modules, "homeassistant.components.assist_pipeline", pipelines)
+    monkeypatch.setattr(homeassistant.components, "assist_pipeline", pipelines, raising=False)
+    monkeypatch.setattr(conversation, "async_set_agent", lambda *args: None)
+    await agent.async_added_to_hass()
+
+    async def listen():
+        hass.states.async_set(entity.entity_id, "idle")
+        hass.states.async_set(entity.entity_id, "listening")
+        await hass.async_block_till_done()
+
+    return agent, client, engine, listen
+
+
+@pytest.mark.asyncio
+async def test_prompt_is_prepared_when_a_satellite_starts_listening(hass, warm_up):
+    _agent, client, _engine, listen = warm_up
+    await listen()
+    [(prompt, llm_api)] = client.warm_ups
+    assert prompt == CLIENT_PROMPT
+    assert llm_api.llm_context.device_id == "kitchen-device"
+    assert client.seen_conversations == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_is_not_prepared_for_other_agents(hass, warm_up):
+    _agent, client, engine, listen = warm_up
+    engine.conversation_engine = "conversation.home_assistant"
+    await listen()
+    assert client.warm_ups == []
+
+
+@pytest.mark.asyncio
+async def test_running_conversation_keeps_its_cached_prompt(hass, warm_up):
+    agent, client, _engine, listen = warm_up
+    agent._device_conversations["kitchen-device"] = CONVERSATION_ID
+    agent._system_prompts[CONVERSATION_ID] = (CLIENT_PROMPT, CLIENT_PROMPT)
+    hass.data[DATA_CHAT_SESSION] = {CONVERSATION_ID: SimpleNamespace()}
+    await listen()
+    assert client.warm_ups == []
+
+    hass.data[DATA_CHAT_SESSION].clear()  # Home Assistant ends a conversation after five quiet minutes
+    await listen()
+    assert len(client.warm_ups) == 1

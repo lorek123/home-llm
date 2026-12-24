@@ -81,6 +81,7 @@ from .const import (
     CONF_MAX_TOOL_CALL_ITERATIONS,
     CONF_PROMPT_CACHING_ENABLED,
     CONF_PROMPT_CACHING_INTERVAL,
+    CONF_WARM_UP_ON_LISTENING,
     CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES,
     CONF_IN_CONTEXT_EXAMPLES_FILE,
     CONF_NUM_IN_CONTEXT_EXAMPLES,
@@ -120,6 +121,7 @@ from .const import (
     DEFAULT_MAX_TOOL_CALL_ITERATIONS,
     DEFAULT_PROMPT_CACHING_ENABLED,
     DEFAULT_PROMPT_CACHING_INTERVAL,
+    DEFAULT_WARM_UP_ON_LISTENING,
     DEFAULT_USE_IN_CONTEXT_LEARNING_EXAMPLES,
     DEFAULT_IN_CONTEXT_EXAMPLES_FILE,
     DEFAULT_NUM_IN_CONTEXT_EXAMPLES,
@@ -143,6 +145,7 @@ from .const import (
     HOME_LLM_API_ID,
     DEFAULT_OPTIONS,
     option_overrides,
+    STATES_PROMPT,
     RECOMMENDED_CHAT_MODELS,
     EMBEDDED_LLAMA_CPP_PYTHON_VERSION,
 )
@@ -648,6 +651,7 @@ def build_prompt_template(selected_language: str, prompt_template_template: str)
     tools = TOOLS_PROMPT.get(selected_language, TOOLS_PROMPT["en"])
     area = AREA_PROMPT.get(selected_language, AREA_PROMPT["en"])
     user_instruction = USER_INSTRUCTION.get(selected_language, USER_INSTRUCTION["en"])
+    states = STATES_PROMPT.get(selected_language, STATES_PROMPT["en"])
 
     prompt_template_template = prompt_template_template.replace("<persona>", persona)
     prompt_template_template = prompt_template_template.replace("<current_date>", current_date)
@@ -655,6 +659,7 @@ def build_prompt_template(selected_language: str, prompt_template_template: str)
     prompt_template_template = prompt_template_template.replace("<services>", services)
     prompt_template_template = prompt_template_template.replace("<tools>", tools)
     prompt_template_template = prompt_template_template.replace("<area>", area)
+    prompt_template_template = prompt_template_template.replace("<states>", states)
     prompt_template_template = prompt_template_template.replace("<user_instruction>", user_instruction)
 
     return prompt_template_template
@@ -867,6 +872,14 @@ def local_llama_config_option_schema(
             ): _key_value_selector("extra_body"),
         })
     elif backend_type == BACKEND_TYPE_LLAMA_CPP_SERVER:
+        if subentry_type == conversation.DOMAIN:
+            result.update({
+                vol.Required(
+                    CONF_WARM_UP_ON_LISTENING,
+                    description={"suggested_value": options.get(CONF_WARM_UP_ON_LISTENING)},
+                    default=DEFAULT_WARM_UP_ON_LISTENING,
+                ): BooleanSelector(BooleanSelectorConfig()),
+            })
         result.update({
             vol.Optional(
                 CONF_MAX_TOKENS,
@@ -995,6 +1008,7 @@ def local_llama_config_option_schema(
         CONF_EXTRA_ATTRIBUTES_TO_EXPOSE,
         CONF_PROMPT_CACHING_ENABLED,
         CONF_PROMPT_CACHING_INTERVAL,
+        CONF_WARM_UP_ON_LISTENING,
         CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES,
         CONF_IN_CONTEXT_EXAMPLES_FILE,
         CONF_NUM_IN_CONTEXT_EXAMPLES,

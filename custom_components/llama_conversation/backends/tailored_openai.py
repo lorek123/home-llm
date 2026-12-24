@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from typing import Tuple, Dict, Any
 
+from homeassistant.components import conversation
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import llm
 
 from custom_components.llama_conversation.const import (
+    CONF_MAX_TOKENS,
     CONF_TOP_K,
     CONF_GBNF_GRAMMAR,
     CONF_API_PATH,
@@ -38,3 +41,8 @@ class LlamaCppServerClient(GenericOpenAIAPIClient):
             request_params["grammar"] = grammar
 
         return endpoint, request_params
+
+    async def _async_warm_up(self, system_prompt: str, llm_api: llm.APIInstance | None, entity_options: Dict[str, Any]) -> None:
+        """Ask for a single token, which leaves the tools and the system prompt in the server's cache."""
+        content = [conversation.SystemContent(content=system_prompt), conversation.UserContent(content="")]
+        await self._generate(content, llm_api, "", {**entity_options, CONF_MAX_TOKENS: 1})
