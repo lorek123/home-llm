@@ -494,9 +494,16 @@ class LocalLLMClient:
 
             if entity:
                 if entity.aliases:
-                    attributes["aliases"] = er.async_get_entity_aliases(
-                        self.hass, entity
-                    )
+                    # newer Home Assistant versions include the entity's own name in its aliases; listing
+                    # it again would only repeat the row that already carries the friendly name
+                    listed = {str(attributes.get("friendly_name", "")).strip().casefold()}
+                    aliases = []
+                    for alias in er.async_get_entity_aliases(self.hass, entity):
+                        if alias and alias.casefold() not in listed:
+                            listed.add(alias.casefold())
+                            aliases.append(alias)
+                    if aliases:
+                        attributes["aliases"] = aliases
 
                 if entity.unit_of_measurement:
                     attributes["state"] = attributes["state"] + " " + entity.unit_of_measurement

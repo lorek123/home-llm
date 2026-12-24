@@ -4,14 +4,20 @@ import inspect
 import json
 import pytest
 
+from homeassistant.helpers import entity_registry as er
+
 from custom_components.llama_conversation.entity import LocalLLMClient
 from custom_components.llama_conversation.const import (
+    BACKEND_TYPE_LLAMA_CPP,
+    BACKEND_TYPE_LLAMA_CPP_SERVER,
     CONF_EXTRA_ATTRIBUTES_TO_EXPOSE,
+    CONF_TOOL_RESPONSE_AS_STRING,
     CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES,
     DEFAULT_TOOL_CALL_PREFIX,
     DEFAULT_TOOL_CALL_SUFFIX,
     DEFAULT_THINKING_PREFIX,
     DEFAULT_THINKING_SUFFIX,
+    option_overrides,
 )
 from custom_components.llama_conversation.utils import (
     MalformedToolCallException,
@@ -165,3 +171,29 @@ async def test_generate_system_prompt_renders(monkeypatch, client, hass):
 
     assert isinstance(rendered, str)
     assert "light.kitchen" in rendered
+
+
+@pytest.mark.asyncio
+async def test_generate_system_prompt_lists_each_name_once(monkeypatch, client, hass):
+    registry = er.async_get(hass)
+    entry = registry.async_get_or_create(
+        "light", "test", "lamp", suggested_object_id="lamp", original_name="Lamp"
+    )
+    # keeps whatever Home Assistant puts there by default, which may include the entity's own name
+    registry.async_update_entity(entry.entity_id, aliases=[*entry.aliases, "LAMP", "Reading light"])
+    hass.states.async_set("light.lamp", "on", {"friendly_name": "Lamp"})
+    monkeypatch.setattr(
+        "custom_components.llama_conversation.entity.async_should_expose",
+        lambda _hass, _domain, _entity_id: True,
+    )
+
+    rendered = client._generate_system_prompt(
+        "{{ formatted_devices }}", llm_api=None, entity_options={CONF_EXTRA_ATTRIBUTES_TO_EXPOSE: []}
+    )
+
+    assert [line for line in rendered.splitlines() if line] == ["light.lamp 'Lamp' = on", "light.lamp 'Reading light' = on"]
+
+
+def test_functiongemma_tool_responses_match_what_each_backend_accepts():
+    assert option_overrides(BACKEND_TYPE_LLAMA_CPP)["home-functiongemma"][CONF_TOOL_RESPONSE_AS_STRING] is False
+    assert option_overrides(BACKEND_TYPE_LLAMA_CPP_SERVER)["home-functiongemma"][CONF_TOOL_RESPONSE_AS_STRING] is True

@@ -242,7 +242,8 @@ def option_overrides(backend_type: str) -> dict[str, Any]:
             CONF_USE_IN_CONTEXT_LEARNING_EXAMPLES: False,
             CONF_TOOL_CALL_PREFIX: "<start_function_call>",
             CONF_TOOL_CALL_SUFFIX: "<end_function_call>",
-            CONF_TOOL_RESPONSE_AS_STRING: False, # gemma function calling requires tool responses as a dictionary
+            # gemma function calling takes tool responses as a dictionary, but llama-server only accepts text content
+            CONF_TOOL_RESPONSE_AS_STRING: backend_type == BACKEND_TYPE_LLAMA_CPP_SERVER,
         },
         "home-llama-3.2": {
             CONF_PROMPT: DEFAULT_PROMPT_BASE_LEGACY,

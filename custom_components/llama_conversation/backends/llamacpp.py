@@ -21,6 +21,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_ca
 from custom_components.llama_conversation.utils import LlamaCppPythonInstallError, install_llama_cpp_python, validate_llama_cpp_python_installation, get_oai_formatted_messages, get_oai_formatted_tools
 from custom_components.llama_conversation.const import (
     CONF_ENABLE_LEGACY_TOOL_CALLING,
+    CONF_TOOL_CALL_PREFIX,
     CONF_TOOL_RESPONSE_AS_STRING,
     CONF_INSTALLED_LLAMACPP_VERSION,
     CONF_CHAT_MODEL,
@@ -487,7 +488,9 @@ class LlamaCppClient(LocalLLMClient):
 
         _LOGGER.debug(f"Options: {entity_options}")
 
-        messages = get_oai_formatted_messages(conversation, tool_result_to_str=tool_response_as_string)
+        # the FunctionGemma chat template writes arguments in its own syntax only when it gets a mapping
+        tool_args_to_str = entity_options.get(CONF_TOOL_CALL_PREFIX) != "<start_function_call>"
+        messages = get_oai_formatted_messages(conversation, tool_args_to_str=tool_args_to_str, tool_result_to_str=tool_response_as_string)
         tools = None
         if llm_api and not enable_legacy_tool_calling:
             tools = get_oai_formatted_tools(llm_api, self._async_get_all_exposed_domains())
@@ -555,7 +558,9 @@ class LlamaCppClient(LocalLLMClient):
 
         _LOGGER.debug(f"Options: {entity_options}")
 
-        messages = get_oai_formatted_messages(conversation, tool_result_to_str=tool_response_as_string)
+        # the FunctionGemma chat template writes arguments in its own syntax only when it gets a mapping
+        tool_args_to_str = entity_options.get(CONF_TOOL_CALL_PREFIX) != "<start_function_call>"
+        messages = get_oai_formatted_messages(conversation, tool_args_to_str=tool_args_to_str, tool_result_to_str=tool_response_as_string)
         tools = None
         if llm_api and not enable_legacy_tool_calling:
             tools = get_oai_formatted_tools(llm_api, self._async_get_all_exposed_domains())
