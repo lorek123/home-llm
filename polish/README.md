@@ -30,12 +30,29 @@ sha256sum -c SHA256SUMS
 ```
 
 ## Steps
-1. **Baseline:** `llama-server --jinja -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`.
+1. **Baseline:** `llama-server --jinja --special -m <published model>.gguf -c 16384`, then `python3 score.py out/pl_hand.jsonl --show`.
 2. **Make it yours:** edit `lexicon.py` and `make_hand_eval.py`, then create the files again. The checksums will no longer match.
 3. **Check:** inside Axolotl 0.22.0 or newer, run `python check_masking.py functiongemma-270m-pl.yml out/pl_val.jsonl 200`.
 4. **Train:** copy `pl_train.jsonl` and `pl_val.jsonl` to `/workspace/data/datasets/`, then `axolotl train functiongemma-270m-pl.yml`.
-5. **Convert:** replace the checkpoint's chat template with `chat_template.inference.jinja`, then run llama.cpp's `convert_hf_to_gguf.py`.
-6. **Score** every test file again.
+5. **Convert** with a current checkout of llama.cpp, in its root folder:
+
+```bash
+cp chat_template.inference.jinja CHECKPOINT/chat_template.jinja   # from this folder
+cp BASE_MODEL/tokenizer.model CHECKPOINT/                         # transformers 5 doesn't save it, the converter wants it
+python convert_hf_to_gguf.py CHECKPOINT --outfile raw.gguf --outtype f16
+python gguf-py/gguf/scripts/gguf_new_metadata.py --special-token eot "<start_function_response>" raw.gguf model.gguf
+```
+
+6. **Serve:** `llama-server --jinja --special -m model.gguf -c 16384`. When it loads, `<start_function_response>` must appear under "EOG tokens".
+7. **Score** every test file again.
+
+## Connecting it to home-llm
+- Install the integration from this branch. The upstream version drops numbers and lists from FunctionGemma calls, so "set the lamp to 40%" loses the 40.
+- With llama-server, keep `--special`. Current llama.cpp doesn't turn FunctionGemma calls into structured tool calls, so home-llm has to find the call markers in the text.
+- In home-llm's "Extra request parameters", add `stop` with the value `["<start_function_response>"]`. Otherwise that marker can end up in the spoken reply.
+
+## Versions
+Checked on 24 December 2026. Install `axolotl==0.22.0` and let it choose the rest (transformers 5.27.0, trl 1.19.0, torch below 2.16). Upgrading those separately breaks its pins. For llama.cpp I used commit `47bde17`.
 
 ## Telling the model which room it is in
 Without this, "zgaś światło" can only be answered with "w którym pokoju?". Home Assistant already describes the room of the voice device, and home-llm offers that text to its prompt template. In the integration's system prompt, add this right before the line with the current date and time:

@@ -35,17 +35,23 @@ eval_sample_packing: false
 gradient_accumulation_steps: 16                 # effective batch 16
 micro_batch_size: 1
 num_epochs: 1
-optimizer: adamw_bnb_8bit
+optimizer: adamw_torch_fused                    # >> was adamw_bnb_8bit; a 270M model doesn't need the memory saving
 lr_scheduler: cosine
 learning_rate: 0.0002
 warmup_ratio: 0.1
 weight_decay: 0.0
 bf16: true
-gradient_checkpointing: true
-gradient_checkpointing_kwargs:
-  use_reentrant: false
-flash_attention: true
-ddp_find_unused_parameters: true
+activation_checkpointing:                       # >> replaces gradient_checkpointing, deprecated in Axolotl
+  enabled: true
+  reentrant: false
+attn_implementation: sdpa                       # >> replaces flash_attention, deprecated; sdpa is built into PyTorch
+# >> only for training on several GPUs:
+# ddp_find_unused_parameters: true
+# >> if the GPU runs out of memory, uncomment. It avoids building the full 262k-word score table. Not tried on a GPU here
+# plugins:
+#   - axolotl.integrations.cut_cross_entropy.CutCrossEntropyPlugin
+# cut_cross_entropy_accum_e_fp32: true
+# cut_cross_entropy_gradient_filtering: false
 
 use_tensorboard: true
 logging_steps: 1
@@ -57,7 +63,7 @@ special_tokens:
   eos_token: <end_of_turn>
 eot_tokens:                                     # >> upstream nests this under special_tokens
   - <end_of_turn>
-  - <end_function_call>
+  - <start_function_response>                   # >> not <end_function_call>: that would end the reply after the first of several calls
 
 chat_template: jinja
 chat_template_jinja: |

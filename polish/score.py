@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tool-call accuracy against an OpenAI-compatible server (llama-server --jinja -m model.gguf -c 16384).
+"""Tool-call accuracy against an OpenAI-compatible server (llama-server --jinja --special -m model.gguf -c 16384).
 
     python3 score.py out/pl_hand.jsonl --url http://localhost:8080 [--limit 200] [--show]
 
@@ -39,6 +39,7 @@ def norm(name, args, rows):
 def parse_raw(text):
     """Calls left in the text, for servers without a FunctionGemma parser."""
     out = []
+    if re.match(r"\s*call:[\w.]+\{", text or ""): raise SystemExit("The server removed the call markers. Start llama-server with --special.")
     for name, body in re.findall(r"<start_function_call>call:([\w.]+)\{(.*?)\}(?:<end_function_call>|$)", text or "", re.S):
         a = {}
         for k, s, l, v in re.findall(r"(\w+):(?:<escape>(.*?)<escape>|\[(.*?)\]|([^,{}]+))", body, re.S):

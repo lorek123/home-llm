@@ -16,7 +16,7 @@ python3 generate_english.py
 sha256sum -c SHA256SUMS
 ```
 
-It takes one to two minutes. `README.md` has the training steps. Everything I added is in this folder; the only other change on the branch is the fix in `data/generate_data.py`.
+It takes one to two minutes. `README.md` has the training steps. Everything I added is in this folder; the other changes on the branch are fixes in `data/generate_data.py` and in the integration's call parser (`custom_components/llama_conversation/utils.py`).
 
 ## What it should learn
 The input is a list of the home's devices, the tool declarations and a Polish command. The output is one or more tool calls, then a short confirmation. For example, "zgaś lampkę nocną w sypialni" becomes `intent__HassTurnOff{name:"Lampka Hue - Sypialnia"}`. The hard part is mapping inflected speech to the exact device name.
@@ -24,9 +24,10 @@ The input is a list of the home's devices, the tool declarations and a Polish co
 Half of the homes have aliases, which home-llm lists as extra rows for the same device. Homes go up to 100 rows. For "zgaś światło" without a room, the model uses the room of the voice device if the prompt names it, and asks otherwise.
 
 ## Please check these first
-1. **Stopping after a call.** The model should emit `<start_function_response>` once its calls are done. llama.cpp's built-in list of stop tokens (`llama-vocab.cpp`, master on 23 December) doesn't include it. If the GGUF metadata doesn't either, the model may go on to invent a tool result. `score.py` sends it as a stop string; I haven't confirmed that home-llm does.
+1. **Stopping after a call.** llama.cpp doesn't know that `<start_function_response>` ends a call. In a test with a tiny throwaway model, llama-server went on to invent the tool result; with the extra conversion step in `README.md` it stopped. Please confirm it with the real model.
 2. **The chat template.** Training uses a version with `{% generation %}` markers. Ship the GGUF with `chat_template.inference.jinja`, not the one Axolotl saves with the checkpoint.
 3. **The real tokenizer.** The Hugging Face model is gated, so I used the Gemma 3 vocabulary from `google/gemma_pytorch` and added the function tokens by hand. Please run `check_masking.py` with the real one.
+4. **GPU memory.** Rows are long and the vocabulary has 262k entries, so the score table alone can take many GB. If training runs out of memory, uncomment the `plugins` block in the config. I couldn't try that block without a GPU.
 
 ## Where I'd like your opinion
 - **Starting point:** do you agree with the model choice below?
@@ -68,7 +69,9 @@ Half of the homes have aliases, which home-llm lists as extra rows for the same 
 | English set: arguments and devices | 0 failures in 7,356 calls, 0 wrong in 2,109 examples |
 | Loss covers every call, its stop token and every answer | yes, in the same 2,000 rows |
 | Length | mean 4,683 tokens, longest sampled 7,330, limit 8,192 |
-| Config | accepted by Axolotl 0.22.1.dev0's schema |
+| Config | ran in Axolotl 0.22.0 on CPU: 4 steps with a tiny model and 16 shortened rows, checkpoints saved |
+| home-llm's parser on 30,366 of our calls | upstream kept 17,999 intact; with this branch's fix 30,365 (the exception is brightness 1%, which home-llm turns into 255) |
+| Serving in llama-server (`47bde17`) | tiny model: stops after two calls, and the text keeps every argument |
 
 These show that the data is consistent. They don't show that the model will learn it.
 
@@ -76,8 +79,9 @@ These show that the data is consistent. They don't show that the model will lear
 - **Lost colour and brightness:** `generate_data.py` drops these arguments in every language. The first commit on this branch fixes that.
 - **Tool results emptied:** they are stored as lists, and Axolotl keeps only text parts, so the results vanish from the training text. Here they are plain strings.
 - **Stop token not trained:** with the original config, the token after a call gets no loss. The only trained continuation is another call, which may encourage extra calls.
+- **Numbers and lists lost in the integration:** `parse_raw_tool_call` reads only text arguments from FunctionGemma calls. "Turn off the lights in the kitchen" loses `domain:[light]`, which can switch off more than the lights. Fixed on this branch, with tests.
 
-I confirmed the last two with current Axolotl. The version used for the published model may behave differently.
+I confirmed the middle two with current Axolotl. The version used for the published model may behave differently.
 
 **Before anything goes to acon96:** his `AGENTS.md` asks for an issue first and says mostly AI-generated contributions aren't accepted. This branch is mostly AI-written, so please report the bugs in an issue instead of opening a pull request.
 
